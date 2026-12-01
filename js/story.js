@@ -826,6 +826,30 @@ for (let n = 1; n <= 45; n++) {
   else CHAPTERS.push(MORE[n]);
 }
 
+// ---------- markets and merchants (shop.js) ----------
+// a chapter with no village gets a market stall on plain ground three steps from where the party starts (found by
+// walking: no cliff of two or more, no wall or water); merchants are met in chapters 3, 7, 11, ...
+for (const [i, ch] of CHAPTERS.entries()) {
+  const n = i + 1;
+  if (n >= 3 && n % 4 === 3) ch.merchant = true;
+  if (ch.map.some((r) => r.includes('V'))) continue;
+  const MW = ch.map[0].length, MH = ch.map.length, h = (x, y) => (ch.hm && ch.hm[y] ? +ch.hm[y][x] || 0 : 0);
+  const taken = new Set([...ch.slots, ...ch.enemies.map((e) => [e[1], e[2]])].map(([x, y]) => x + ',' + y));
+  const [sx, sy] = ch.slots[0], seen = new Map([[sx + ',' + sy, 0]]), q = [[sx, sy]];
+  let spot = null;
+  while (q.length) {
+    const [x, y] = q.shift(), d = seen.get(x + ',' + y);
+    if (!spot && d >= 3 && '.,ksgc'.includes(ch.map[y][x]) && !taken.has(x + ',' + y)) spot = [x, y, d];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= MW || ny >= MH || seen.has(nx + ',' + ny)) continue;
+      if (TERRAIN[ch.map[ny][nx]].cost === Infinity || Math.abs(h(nx, ny) - h(x, y)) > 1) continue;
+      seen.set(nx + ',' + ny, d + 1); q.push([nx, ny]);
+    }
+  }
+  if (spot) ch.map[spot[1]] = ch.map[spot[1]].slice(0, spot[0]) + 'M' + ch.map[spot[1]].slice(spot[0] + 1);
+}
+
 // ---------- the waves: every chapter but those to be held gets foes coming in, in batches ----------
 // at turns 3, 5 and 7 (and 9 later in the story), two to four of the chapter's own kinds of foe come in from the
 // map's far edges (the top row, and the sides of its upper half), away from where the party started

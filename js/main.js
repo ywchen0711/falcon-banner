@@ -4,7 +4,8 @@ import { ctx, W, H, text } from './gfx.js';
 import { input, setupTouch } from './input.js';
 import { start, frame, wait, clock, view, pushLayer } from './core.js';
 import { playMusic, sfx, stopMusic } from './audio.js';
-import { ITEMS, PEOPLE } from './data.js';
+import { ITEMS, PEOPLE, RACES } from './data.js';
+import { newEcon, econOf, addRep, shopScreen } from './shop.js';
 import { CHAPTERS } from './story.js';
 import { setupBattle, runBattle, battle, centerOn, restore } from './battle.js';
 import { initSaves, slotScreen, latest } from './saves.js';
@@ -19,7 +20,7 @@ start();
 
 // ---------- the saves: five files (saves.js) ----------
 await initSaves();
-const fresh = () => ({ ch: 0, party: [], supply: [] });
+const fresh = () => ({ ch: 0, party: [], supply: [], econ: newEcon() });
 // people who join: kept in the order they came, Kael always first
 // (someone who joins late comes at about the party's level, so nobody joins far behind)
 function join(state, id) {
@@ -95,7 +96,8 @@ async function chapter(state) {
   for (const id of ch.join || []) join(state, id);
   // a copy of the wagon, so a lost battle leaves the saved one as it was
   const supply = [...state.supply, ...ch.supply].map((it) => (typeof it === 'string' ? { id: it, uses: ITEMS[it].uses } : { ...it }));
-  let B = setupBattle(ch, deployed(state), supply);
+  // (the purse too is a copy: what a lost battle spent comes back)
+  let B = setupBattle(ch, deployed(state), supply, JSON.parse(JSON.stringify(econOf(state))));
   B.lore = state;
   window.B = B;
   if (state.battle) {
@@ -113,26 +115,43 @@ async function chapter(state) {
   const k = B.units.find((u) => u.id === 'kael'); centerOn(k.x, k.y, true);
   await chapterCard(ch);
   await talk(ch.opening, B.units);
+  // a merchant caught on the field cries out
+  const m = B.units.find((u) => u.side === 'npc');
+  if (m) { centerOn(m.x, m.y); await talk([['@', m.name, '救命啊！我只是個路過的商人！'], ['@', m.name, '誰能護我到戰鬥結束，我的貨全都便宜賣！（站在旁邊可以「交易」）']], B.units); centerOn(k.x, k.y); }
   // preparations: the paper doll
   for (;;) {
     const many = state.party.length > ch.slots.length;
-    const opts = [{ label: '開始戰鬥', id: 'go' }, ...(many ? [{ label: '選擇出擊', id: 'deploy' }] : []), { label: '整理裝備', id: 'gear' }, { label: '劇情回顧', id: 'story' }, { label: '人物介紹', id: 'people' }, { label: '作戰目標', id: 'goal' }];
+    const opts = [{ label: '開始戰鬥', id: 'go' }, ...(many ? [{ label: '選擇出擊', id: 'deploy' }] : []), { label: '整理裝備', id: 'gear' }, ...(state.ch >= 1 ? [{ label: '隨軍商隊', id: 'shop' }] : []), { label: '劇情回顧', id: 'story' }, { label: '人物介紹', id: 'people' }, { label: '作戰目標', id: 'goal' }];
     const i = await menu(opts, W / 2 - 60, 80, { w: 120, title: '出擊準備', cancel: false }), id = opts[i].id;
     if (id === 'go') break;
     if (id === 'deploy') {
       // the gear changed so far is kept, then the field is set again with the new picks
       for (const u of B.units.filter((v) => v.side === 'player')) { const p = state.party.find((q) => q.id === u.id); if (p) p.saved = saveUnit(u); }
       await chooseDeploy(state, ch);
-      B = setupBattle(ch, deployed(state), supply); B.lore = state; window.B = B;
+      B = setupBattle(ch, deployed(state), supply, B.econ); B.lore = state; window.B = B;
       const k2 = B.units.find((u) => u.id === 'kael'); centerOn(k2.x, k2.y, true);
     }
     if (id === 'gear') await equipScreen(B.units.filter((u) => u.side === 'player'), B, 0);
+    if (id === 'shop') {
+      if (!state.metCaravan) { state.metCaravan = true; await talk(CARAVAN, B.units); }
+      const ours = B.units.filter((u) => u.side === 'player');
+      await shopScreen({ E: B.econ, n: state.ch + 1, kind: 'camp', name: '隨軍商隊　金鈴的店', supply: B.supply, units: ours, party: [...ours, ...state.party.map((p) => p.saved).filter(Boolean)] });
+    }
     if (id === 'story') await storyRecap(state.ch);
     if (id === 'people') await peopleBook(peopleOf(state));
-    if (id === 'goal') await notice([ch.title, '目標：' + ch.goal, '敗北條件：凱爾陣亡', '同伴倒下時會撤退，下一章歸隊。']);
+    if (id === 'goal') await notice([ch.title, '目標：' + ch.goal, '敗北條件：凱爾陣亡', '同伴倒下時會撤退，下一章歸隊。', ...(B.units.some((u) => u.side === 'npc') ? ['戰場上有行商：保護他到最後，他的種族會更喜歡你。'] : [])]);
   }
   return fightIt(state, ch, B);
 }
+// the caravan's fox, the first time her stall is opened
+const CARAVAN = [
+  ['jinling', '哎呀，隼旗的騎士大人！我是金鈴，跑遍七族的狐妖商人，從今天起跟著你們的隊伍走。'],
+  ['kael', '跟著軍隊走？不怕危險嗎？'],
+  ['jinling', '危險的地方才有生意嘛。刀劍、傷藥、盔甲我都有，用不到的東西也可以賣給我。'],
+  ['jinling', '打倒敵人時常會撿到各族的素材——鐵礦、妖骨、龍鱗、鬼火……拿來給我家的鐵匠，能鍛出外面買不到的東西。'],
+  ['jinling', '不過啊，七族都記仇。殺多了哪一族的人，那一族的工匠就會漲價，甚至不賣你；交上朋友的話，連傳家的寶貝都肯拿出來。'],
+  ['kael', '……我記住了。'],
+];
 const peopleOf = (state) => state.party.map((p) => ({ id: p.id, lv: p.saved ? p.saved.lv : PEOPLE[p.id].lv }));
 async function fightIt(state, ch, B, resume = false) {
   const result = await runBattle(resume);
@@ -160,6 +179,17 @@ async function fightIt(state, ch, B, resume = false) {
   const units = B.units.filter((u) => u.id && u.side === 'player');
   for (const u of units) { const p = state.party.find((q) => q.id === u.id); if (p) p.saved = saveUnit(u); else state.party.push({ id: u.id, saved: saveUnit(u) }); }
   state.supply = B.supply.map((it) => ({ ...it }));
+  const E = B.econ, bonus = 300 + (state.ch + 1) * 40, gains = ['戰後清點', '軍資　+' + bonus + ' G（共 ' + (E.gold + bonus) + ' G）'];
+  E.gold += bonus;
+  // goodwill drifts back a tenth toward nothing each chapter; then those who fought beside us, and merchants kept alive
+  for (const r of Object.keys(E.rep)) E.rep[r] *= 0.9;
+  for (const r of new Set(B.units.filter((u) => u.side === 'player' && u.id).map((u) => u.race))) addRep(E, r, 3);
+  for (const m of B.units.filter((u) => u.side === 'npc' && !u.dead)) {
+    addRep(E, m.race, 15); E.friends = (E.friends || 0) + 1;
+    gains.push(m.name + '平安脫險！' + RACES[m.race].name + '的好感大幅上升，', '商隊的價格也會再便宜一些。');
+  }
+  state.econ = E;
+  await notice(gains);
   const A = ch.after || {};
   for (const id of A.join || []) join(state, id);
   for (const [id, list] of Object.entries(A.items || {})) {
@@ -215,7 +245,7 @@ function testState(n) {
     for (let i = 0; i < n; i++) { const A = CHAPTERS[i].after || {}; for (const sk of (A.skills || {})[p.id] || []) u.skills.push(sk); for (const it of (A.items || {})[p.id] || []) u.items.push({ id: it }); }
     p.saved = saveUnit(u);
   }
-  s.ch = n;
+  s.ch = n; s.econ.gold = 500 + n * 500;
   return s;
 }
 

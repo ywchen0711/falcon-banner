@@ -21,6 +21,7 @@ export const TERRAIN = {
   T: { name: '王座', cost: 1, avo: 30, def: 3, heal: 0.2 },
   H: { name: '民房', cost: Infinity, avo: 0, def: 0 },
   V: { name: '村莊', cost: 1, avo: 10, def: 0, visit: true },
+  M: { name: '市集', cost: 1, avo: 5, def: 0 },
   C: { name: '寶箱', cost: 1, avo: 0, def: 0, visit: true },
   X: { name: '出口', cost: 1, avo: 0, def: 0 },
   p: { name: '石柱', cost: Infinity, avo: 0, def: 0 },
@@ -86,6 +87,7 @@ export const CLASSES = {
   wyvern: { name: '飛龍兵', weapons: ['lance'], mov: 7, grow: [80, 50, 0, 40, 40, 20, 35, 10], skills: ['fly'] },
   angel: { name: '天兵', weapons: ['lance'], mov: 6, grow: [75, 45, 20, 45, 45, 30, 35, 35], skills: ['fly'] },
   seraph: { name: '熾天使', weapons: ['magic'], mov: 6, grow: [60, 5, 50, 45, 45, 40, 20, 50], skills: ['fly'] },
+  merchant: { name: '行商', weapons: [], mov: 5, grow: [80, 0, 0, 20, 30, 40, 25, 20] },
   general: { name: '將軍', weapons: ['lance', 'sword', 'axe', 'magic'], mov: 5, grow: [90, 55, 40, 45, 40, 30, 45, 35], skills: ['terror'] },
 };
 export const STAT_NAMES = ['HP', '力量', '魔力', '技巧', '速度', '幸運', '守備', '魔防'];
@@ -146,6 +148,14 @@ export const ITEMS = {
   blackCape: { name: '黑披風', kind: 'acc', def: 1, res: 1, look: { m: ['cape_black'], f: ['cape_black'] }, desc: '守備 +1，魔防 +1。' },
   raggedCape: { name: '破披風', kind: 'acc', def: 1, look: { m: ['cape_ragged_black'], f: ['cape_ragged_black'] }, desc: '守備 +1。' },
   royalCape: { name: '紫披風', kind: 'acc', def: 2, res: 2, look: { m: ['cape_purple'], f: ['cape_purple'] }, desc: '守備 +2，魔防 +2。' },
+  // made only at the caravan's forge (shop.js), from the seven races' materials
+  demonbane: W('破魔劍', 'sword', 11, 85, 5, 7, [1, 1], ['longsword:silver'], 'slash', '以神羽淬鍊的劍。對魔族威力加倍。', { eff: ['demon'] }),
+  dragonbane: W('屠龍槍', 'lance', 11, 75, 0, 11, [1, 1], ['spear_steel'], 'thrust', '嵌著魔晶的長槍。對龍族威力加倍。', { eff: ['dragon'] }),
+  soulAxe: W('鎮魂斧', 'axe', 12, 70, 5, 12, [1, 1], ['axe:dark'], 'slash', '以仙露洗過的斧。對鬼族威力加倍。', { eff: ['ghost'] }),
+  boneBow: W('妖骨弓', 'bow', 8, 80, 15, 6, [2, 3], ['bow_long', 'arrow'], 'shoot', '妖骨做的弓臂，射程三格。對飛行者威力加倍。', { eff: ['fly'] }),
+  hellfire: W('冥火', 'magic', 10, 85, 5, 6, [1, 2], [], 'spellcast', '鬼火凝成的黑焰。對神族威力加倍。', { elem: 'dark', eff: ['celestial'] }),
+  scaleMail: { name: '龍鱗甲', kind: 'armor', def: 5, res: 2, spd: 1, look: { m: ['plate_m', 'platelegs_m'], f: ['plate_f', 'platelegs_f'] }, desc: '龍鱗綴成的甲。守備 +5，魔防 +2，速度 -1。' },
+  featherCape: { name: '天羽披風', kind: 'acc', avo: 15, res: 1, look: { m: ['cape_white'], f: ['cape_white'] }, desc: '神羽織成的披風。迴避 +15，魔防 +1。' },
 };
 // sword beats axe, axe beats lance, lance beats sword
 export const BEATS = { sword: 'axe', axe: 'lance', lance: 'sword' };
@@ -240,6 +250,7 @@ export const PEOPLE = {
     base: ['wings_bat_red', 'body_female_lavender', 'head_f_lavender', 'hair_long_raven', 'horns_black', 'robe_f_red', 'shoes_f_black'],
     items: ['darkness'], gear: { helm: 'wizardHat' } },
   // people who only speak
+  jinling: { name: '金鈴', race: 'yokai', body: 'f', base: ['tail_fox_white', 'body_female_light', 'head_f_amber_brown', 'hair_ponytail_blonde', 'ears_fox_white', 'kimono_white', 'shoes_f_black'] },
   taixu: { name: '太虛真人', race: 'immortal', body: 'm', base: ['body_male_light', 'head_m_elder_light', 'ears_elf_m_light', 'hair_messy1_white', 'beard_white', 'shirt_m_white', 'pants_m_white', 'cape_white'] },
   victorman: { name: '維克托', race: 'human', body: 'm', base: ['body_male_light', 'head_m_elder_light', 'hair_messy1_white', 'shirt_m_black', 'pants_m_black', 'boots_m_black', 'crown_gold', 'cape_black'] },
 };
@@ -267,6 +278,7 @@ export const GENERICS = {
   wyvern: { race: 'dragon', stats: [23, 7, 0, 4, 5, 1, 5, 1], looks: [['wings_lizard_green', 'tail_lizard_green', 'body_male_green', 'head_lizard_green', 'pants_m_brown', 'boots_m_brown']], items: ['steelLance'], gear: () => ({ armor: 'chain' }) },
   angel: { race: 'celestial', stats: [22, 7, 3, 5, 6, 3, 5, 5], looks: [['wings_gold', 'body_male_light', 'head_m_light_blue', 'pants_m_white', 'boots_m_black']], items: ['halberd'], gear: () => ({ armor: 'goldPlate', helm: 'goldHelm' }) },
   assassin: { race: 'human', stats: [18, 5, 0, 7, 9, 2, 2, 1], looks: MEN.map((m) => [...m, 'vest_m_black', 'pants_m_black', 'shoes_m_black']), items: ['steelDagger'], gear: () => ({ helm: 'cap' }) },
+  merchant: { race: 'human', stats: [18, 0, 0, 2, 4, 5, 3, 2], looks: MEN.map((m) => [...m, 'vest_m_brown', 'pants_m_tan', 'boots_m_brown']), items: ['vulnerary'], gear: () => ({}) },
   seraph: { race: 'celestial', body: 'f', stats: [18, 1, 6, 5, 6, 4, 2, 7], looks: [['wings_white', 'body_female_light', 'head_f_light_green', 'hair_long_platinum', 'robe_f_white', 'shoes_f_black']], items: ['holy'], gear: () => ({ helm: 'tiara' }) },
 };
 

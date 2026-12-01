@@ -15,6 +15,7 @@ import { equipScreen, statusScreen } from './equip.js';
 import { storyRecap, peopleBook } from './codex.js';
 import { slotScreen } from './saves.js';
 import { CHAPTERS } from './story.js';
+import { newEcon, addRep, matName, localRace, shopScreen } from './shop.js';
 
 const VW = Math.floor(W / T), VH = Math.floor(H / T), E = 10;   // E: pixels a level of height lifts the ground
 const key = (x, y) => x + ',' + y;
@@ -22,13 +23,15 @@ let B = null;
 
 // ---------- setting up ----------
 // party: the soldiers who go in ({ id, saved } in the order they are deployed); supply: the wagon's things
-export function setupBattle(ch, party, supply) {
+// econ: the purse (shop.js), a copy the battle may spend from; kept only if the battle is won
+export function setupBattle(ch, party, supply, econ = null) {
   const map = ch.map, MW = map[0].length, MH = map.length;
   for (const r of map) if (r.length !== MW) throw new Error('ragged map row ' + r);
   setHeights(ch.hm);
-  B = { ch, map, MW, MH, units: [], turn: 1, phase: 'player', cam: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, move: null, atk: null, path: null, fx: [], pops: [], visited: new Set(), shake: 0, flash: 0, supply, over: false, gone: [], usedTalks: new Set(), doneWaves: new Set() };
+  B = { ch, map, MW, MH, units: [], turn: 1, phase: 'player', cam: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, move: null, atk: null, path: null, fx: [], pops: [], visited: new Set(), shake: 0, flash: 0, supply, over: false, gone: [], usedTalks: new Set(), doneWaves: new Set(), econ: econ || newEcon() };
   party.slice(0, ch.slots.length).forEach((p, i) => B.units.push(makeUnit(p.id, 'player', ch.slots[i][0], ch.slots[i][1], null, null, p.saved)));
   for (const [id, x, y, lv, ai, extra] of ch.enemies) B.units.push(makeUnit(id, 'enemy', x, y, lv + (ch.lvAdd || 0), ai, null, extra));
+  if (ch.merchant) placeMerchant();
   for (const u of B.units) { refreshLook(u); u.px = u.x; u.py = u.y; }
   B.rot = 0; B.grounds = [];
   B.ground = groundFor(0);
@@ -38,6 +41,51 @@ export function setupBattle(ch, party, supply) {
   return B;
 }
 export const battle = () => B;
+const chN = () => CHAPTERS.indexOf(B.ch) + 1;
+
+// ---------- the travelling merchants (shop.js) ----------
+// one of the land's folk, caught between the party and the foes: a foe to the enemy, a shop to whoever stands by
+const MERCHANTS = {
+  human: { name: '行商　阿福' },
+  immortal: { name: '仙商　雲鶴', base: ['body_male_light', 'head_m_elder_light', 'ears_elf_m_light', 'hair_messy1_white', 'beard_white', 'shirt_m_white', 'pants_m_white', 'boots_m_brown'] },
+  yokai: { name: '狸商　胡三', base: ['tail_fox_orange', 'body_male_taupe', 'head_m_taupe_brown', 'hair_bedhead_ginger', 'ears_fox_orange', 'vest_m_brown', 'pants_m_tan', 'boots_m_brown'] },
+  dragon: { name: '龍商　敖青', base: ['tail_lizard_green', 'body_male_green', 'head_lizard_green', 'vest_m_brown', 'pants_m_brown', 'boots_m_brown'] },
+  ghost: { name: '鬼市　夜婆', body: 'f', ghost: true, base: ['body_female_pale', 'head_f_pale', 'hair_long_white', 'robe_f_black', 'shoes_f_black'] },
+  celestial: { name: '天商　晨星', base: ['wings_white', 'body_male_light', 'head_m_light_blue', 'hair_bedhead_platinum', 'shirt_m_white', 'pants_m_white', 'boots_m_black'] },
+  demon: { name: '魔商　卡爾薩', base: ['body_male_lavender', 'head_m_lavender', 'horns_black', 'vest_m_maroon', 'pants_m_black', 'boots_m_black'] },
+};
+function placeMerchant() {
+  const k = B.units.find((u) => u.id === 'kael'), foes = B.units.filter((u) => u.side === 'enemy');
+  if (!k || !foes.length) return;
+  // a plain square some seven steps out, not within four squares of a foe
+  let best = null;
+  for (const n of reach(k, B.units, B.map, 99).values()) {
+    if (n.taken || B.units.some((u) => u.x === n.x && u.y === n.y) || !'.,fksgc'.includes(B.map[n.y][n.x])) continue;
+    const near = Math.min(...foes.map((e) => dist(e, n)));
+    if (near < 4) continue;
+    const s = -Math.abs(n.cost - 7) + Math.min(near, 8) * 0.3;
+    if (!best || s > best.s) best = { s, n };
+  }
+  if (!best) return;
+  const race = localRace(B.ch), L = MERCHANTS[race], lv = Math.round(foes.reduce((a, e) => a + e.lv, 0) / foes.length);
+  const extra = { name: L.name, race, ...(L.base ? { base: L.base, body: L.body || 'm', ghost: !!L.ghost } : {}) };
+  B.units.push(makeUnit('merchant', 'npc', best.n.x, best.n.y, lv, null, null, extra));
+}
+// after the foes have moved: each merchant shies away from them, staying near the party
+async function merchantsMove() {
+  for (const m of alive().filter((u) => u.side === 'npc')) {
+    const foes = enemies(), ours = players();
+    if (!foes.length) continue;
+    const R = reach(m, B.units, B.map);
+    let best = null;
+    for (const n of R.values()) {
+      if (n.taken && !(n.x === m.x && n.y === m.y)) continue;
+      const s = Math.min(6, ...foes.map((e) => dist(e, n))) * 10 - (ours.length ? Math.min(...ours.map((p) => dist(p, n))) : 0) * 3 - n.cost;
+      if (!best || s > best.s) best = { s, n };
+    }
+    if (best && (best.n.x !== m.x || best.n.y !== m.y)) { follow(m.x, m.y); await wait(0.1); await walk(m, pathTo(R, best.n.x, best.n.y)); }
+  }
+}
 
 // the colour over a chapter's ground (night in the fox forest, mist on the river of the dead...)
 const TINTS = {
@@ -75,7 +123,7 @@ const LOOKS = {
   cave: { ground: 'darkdirt', road: 'dirt', floor: 'floor:stone', wall: 'wall:cave', water: 'murk', rock: 'rock', sand: 'dirt', lava: 'lava', void: 'hole', tint: 'night' },
   desert: { ground: 'sand', road: 'dirt', floor: 'floor:flag', wall: 'wall:cave', water: 'water', rock: 'rock', sand: 'sand', lava: 'lava', void: 'hole', tint: 'dusk' },
 };
-const PART = { '.': 'ground', f: 'ground', g: 'ground', C: 'ground', H: 'ground', ',': 'road', V: 'road', X: 'road', k: 'floor', T: 'floor', p: 'floor', F: 'floor', '#': 'wall', w: 'water', b: 'water', m: 'rock', s: 'sand', l: 'lava', v: 'void', c: 'cloud' };
+const PART = { M: 'ground', '.': 'ground', f: 'ground', g: 'ground', C: 'ground', H: 'ground', ',': 'road', V: 'road', X: 'road', k: 'floor', T: 'floor', p: 'floor', F: 'floor', '#': 'wall', w: 'water', b: 'water', m: 'rock', s: 'sand', l: 'lava', v: 'void', c: 'cloud' };
 // a theme by name: the legend renderGround needs (every letter), the order its layers go down in, and the tint
 function themeOf(t) {
   if (typeof t !== 'string') return t;
@@ -111,6 +159,14 @@ function drawGround(ch, r = 0) {
     }
     if (ch0 === 'g') g.drawImage(atlas('misc'), v % 2 ? 704 : 736, 800, 32, 32, x * T, y * T, T, T);
     if (ch0 === 'C') { g.drawImage(A, 672, 576, 32, 32, x * T, y * T, T, T); }
+    // a market stall: a striped awning on two posts over a counter of goods
+    if (ch0 === 'M') {
+      g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x * T + 4, y * T + 25, 26, 5);
+      g.fillStyle = '#5a3a20'; g.fillRect(x * T + 5, y * T + 6, 2, 20); g.fillRect(x * T + 25, y * T + 6, 2, 20);
+      g.fillStyle = '#8a5a30'; g.fillRect(x * T + 4, y * T + 17, 24, 9); g.fillStyle = '#a87040'; g.fillRect(x * T + 4, y * T + 17, 24, 2);
+      for (let i = 0; i < 4; i++) { g.fillStyle = i % 2 ? '#f4eedc' : '#c83838'; g.fillRect(x * T + 3 + i * 7, y * T + 3, 7, 7); }
+      g.fillStyle = '#e0b040'; g.fillRect(x * T + 8, y * T + 14, 4, 3); g.fillStyle = '#60a0e0'; g.fillRect(x * T + 15, y * T + 14, 4, 3); g.fillStyle = '#80d060'; g.fillRect(x * T + 21, y * T + 14, 3, 3);
+    }
     // the way out: a ring of pale light
     if (ch0 === 'X') { g.strokeStyle = 'rgba(160,230,255,0.9)'; g.lineWidth = 2; g.beginPath(); g.ellipse(x * T + 16, y * T + 16, 12, 8, 0, 0, 7); g.stroke(); g.fillStyle = 'rgba(160,230,255,0.25)'; g.fill(); }
     // a stone column, seen from above: its round top and its shadow
@@ -280,7 +336,7 @@ function drawBattle() {
   if (B.dark) { ctx.fillStyle = `rgba(30,0,40,${B.dark})`; ctx.fillRect(0, 0, W, H); }
   if (B.showCur && !B.busy) hud();
 }
-const RING = { player: '#4a8cff', enemy: '#ff4a4a' };
+const RING = { player: '#4a8cff', enemy: '#ff4a4a', npc: '#50e070' };
 function drawUnit(u) {
   const fly = has(u, 'fly'), hover = fly ? 7 + Math.sin(clock.t * 3 + u.uid) * 2 : 0;
   const [vx, vy] = V(u.px, u.py), [lx, ly] = turnVec(u.ox || 0, u.oy || 0);
@@ -308,7 +364,7 @@ function hud() {
   if (u) {
     windowBox(px, py, 128, 48);
     const f = portrait(u.doll, 32); ctx.drawImage(f, px + 8, py + 8);
-    text(u.name, px + 46, py + 6, u.side === 'enemy' ? '#ffa0a0' : '#c8dcff');
+    text(u.name, px + 46, py + 6, u.side === 'enemy' ? '#ffa0a0' : u.side === 'npc' ? '#a0ffb0' : '#c8dcff');
     text('HP ' + u.hp + '/' + maxHp(u), px + 46, py + 22);
     bar(px + 46, py + 38, 72, u.hp, maxHp(u));
     // the two traits, under the panel
@@ -518,18 +574,26 @@ async function fall(u) {
   if (u.yields) {
     await talk(B.ch.bossDeath || [], B.units);
     u.hp = 1; u.side = 'player'; u.yielded = true; u.ai = null; u.acted = true; sparkle(u, '#a0ffb0'); pop(u, '加入！', '#80ff90', true);
+    addRep(B.econ, u.race, 10);
     return;
   }
   sfx('die');
   if (u.boss && B.ch.bossDeath) await talk(B.ch.bossDeath, B.units);
   if (u.id === 'kael') await talk([['kael', '可惡……我……還不能……倒在這裡……']], B.units);
   else if (u.side === 'player') await talk([[u.id, '抱歉……我撐不住了，先撤退了！']], B.units);
+  else if (u.side === 'npc') { await talk([['@', u.name, '我的貨……我的命……']], B.units); addRep(B.econ, u.race, -10); }
   u.anim = { name: 'hurt', t: 0, fps: 10 };
   while (u.anim.t * 10 < FRAMES.hurt) { u.anim.t += clock.dt; await frame(); }
   u.anim = { name: 'hurt', t: 0.55, fps: 10 };
   for (let k = 1; k > 0; k -= clock.dt * 2) { u.fade = k; await frame(); }
   u.dead = true; u.fade = 1; u.anim = null;
   if (u.side === 'player' && u.id !== 'kael') { u.gone = true; B.gone.push(u); }
+  // a foe leaves gold, and now and then its race's material (named foes two); their folk like us a little less
+  if (u.side === 'enemy') {
+    const E = B.econ, g = u.boss ? 300 + u.lv * 15 : 20 + u.lv * 6, m = u.boss || u.id ? 2 : Math.random() < 0.35 ? 1 : 0;
+    E.gold += g; addRep(E, u.race, -0.3); pop(u, '+' + g + ' G', '#ffe060');
+    if (m && matName(u.race)) { E.mats[u.race] = (E.mats[u.race] || 0) + m; setTimeout(() => pop(u, matName(u.race) + ' +' + m, '#b0ffc0'), 450); }
+  }
 }
 async function gainExp(u, e) {
   if (!e) return;
@@ -687,6 +751,7 @@ async function actions(u, start) {
     const v = B.ch.villages[key(u.x, u.y)] && !B.visited.has(key(u.x, u.y));
     const seize = B.ch.seize && u.id === 'kael' && u.x === B.ch.seize[0] && u.y === B.ch.seize[1];
     const escape = goalOf() === 'escape' && u.id === 'kael' && B.map[u.y][u.x] === 'X';
+    const market = 'VM'.includes(B.map[u.y][u.x]), merchant = alive().find((o) => o.side === 'npc' && dist(o, u) === 1);
     const opts = [];
     if (seize) opts.push({ label: '壓制', id: 'seize' });
     if (escape) opts.push({ label: '脫離', id: 'escape' });
@@ -694,6 +759,8 @@ async function actions(u, start) {
     if (hurt.length) opts.push({ label: '治癒', id: 'heal' });
     if (talkTo.length) opts.push({ label: '對話', id: 'talk' });
     if (v) opts.push({ label: terrain(B.map, u.x, u.y).name === '村莊' ? '拜訪' : '打開', id: 'visit' });
+    if (market) opts.push({ label: '買賣', id: 'market' });
+    if (merchant) opts.push({ label: '交易', id: 'trade' });
     opts.push({ label: '物品', id: 'items' }, { label: '裝備', id: 'gear' }, { label: '待命', id: 'wait' });
     const sx = (V(u.px, u.py)[0] * T - B.cam.x + margin()[0]) < W / 2 ? W - 100 : 20;
     const i = await menu(opts, sx, 84);
@@ -713,13 +780,24 @@ async function actions(u, start) {
       // the same person can be won over by more than one; once they have joined, the other talk is spent too
       for (const k of Object.keys(B.ch.talks)) if (k.endsWith('>' + o.id) && o.side === 'enemy') B.usedTalks.add(k);
       B.usedTalks.add(talkKey(u, o));
-      if (o.side === 'enemy') { o.side = 'player'; o.ai = null; o.acted = false; sfx('buff'); sparkle(o, '#a0ffb0'); pop(o, '加入！', '#80ff90', true); await wait(0.6); }
+      if (o.side === 'enemy') { addRep(B.econ, o.race, 10); o.side = 'player'; o.ai = null; o.acted = false; sfx('buff'); sparkle(o, '#a0ffb0'); pop(o, '加入！', '#80ff90', true); await wait(0.6); }
       return 'done';
+    }
+    if (id === 'market') {
+      const r = await shopScreen({ E: B.econ, n: chN(), kind: 'village', name: terrain(B.map, u.x, u.y).name + '的商店', supply: B.supply, units: [u], buyer: u });
+      if (r) return 'done'; continue;
+    }
+    if (id === 'trade') {
+      face(u, merchant); face(merchant, u);
+      const r = await shopScreen({ E: B.econ, n: chN(), kind: 'merchant', race: merchant.race, name: merchant.name + '的貨擔　（救命之恩：九折）', off: 0.1, supply: B.supply, units: [u], buyer: u });
+      if (r) return 'done'; continue;
     }
     if (id === 'visit') {
       const V = B.ch.villages[key(u.x, u.y)];
       await talk(V.say, B.units);
       B.visited.add(key(u.x, u.y));
+      // the village chips in for the war, and its folk think better of us
+      if (terrain(B.map, u.x, u.y).name === '村莊') { const g = 100 + chN() * 30; B.econ.gold += g; addRep(B.econ, localRace(B.ch), 4); sfx('chest'); await notice(['村民湊了 ' + g + ' G 的軍資。']); }
       for (const it of V.items) {
         sfx('chest');
         const where = u.items.length < 5 ? u.items : B.supply;
@@ -850,6 +928,7 @@ async function enemyPhase() {
     await enemyAct(e);
     await checkEnd();
   }
+  if (!B.over) await merchantsMove();
 }
 function nearest(e) { return Math.min(...players().map((p) => dist(p, e))); }
 async function enemyAct(e) {
@@ -866,7 +945,7 @@ async function enemyAct(e) {
   const weapons = e.items.map((it, i) => [i, ITEMS[it.id]]).filter(([i]) => canWield(e, e.items[i].id));
   for (const n of R.values()) {
     if (n.taken && !(n.x === e.x && n.y === e.y)) continue;
-    for (const p of players()) for (const [wi, wp] of weapons) {
+    for (const p of alive().filter((o) => o.side === 'player' || o.side === 'npc')) for (const [wi, wp] of weapons) {
       if (!inRange(wp, n, p)) continue;
       if (wi !== 0) equipWeapon(e, wi);
       const { A, D } = forecast(e, p, B.map, n, B.units);
@@ -935,12 +1014,12 @@ const KEEP = ['id', 'name', 'race', 'cls', 'lv', 'exp', 'body', 'side', 'x', 'y'
   'acted', 'traits', 'wexp', 'arts', 'guards', 'wp', 'hp', 'yields', 'yielded', 'spoke', 'stun', 'heldOnce', 'dead', 'gone', 'dir'];
 export function snapshot() {
   return {
-    turn: B.turn, rot: B.rot, visited: [...B.visited], usedTalks: [...B.usedTalks], doneWaves: [...B.doneWaves], supply: B.supply.map((it) => ({ ...it })),
+    turn: B.turn, rot: B.rot, econ: JSON.parse(JSON.stringify(B.econ)), visited: [...B.visited], usedTalks: [...B.usedTalks], doneWaves: [...B.doneWaves], supply: B.supply.map((it) => ({ ...it })),
     units: B.units.map((u) => Object.fromEntries(KEEP.map((k) => [k, u[k] === undefined ? null : JSON.parse(JSON.stringify(u[k]))]))),
   };
 }
 export function restore(S) {
-  B.turn = S.turn; B.visited = new Set(S.visited); B.usedTalks = new Set(S.usedTalks); B.doneWaves = new Set(S.doneWaves); B.supply = S.supply;
+  B.turn = S.turn; if (S.econ) B.econ = S.econ; B.visited = new Set(S.visited); B.usedTalks = new Set(S.usedTalks); B.doneWaves = new Set(S.doneWaves); B.supply = S.supply;
   B.units = S.units.map((v, i) => { const u = { ...v, uid: 9000 + i }; for (const k of Object.keys(u)) if (u[k] === null) delete u[k]; u.px = u.x; u.py = u.y; refreshLook(u); return u; });
   B.gone = B.units.filter((u) => u.gone);
   if (S.rot) { B.rot = S.rot; B.ground = groundFor(B.rot); }
