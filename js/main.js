@@ -6,7 +6,8 @@ import { start, frame, wait, clock, view, pushLayer } from './core.js';
 import { playMusic, sfx, stopMusic } from './audio.js';
 import { ITEMS, PEOPLE } from './data.js';
 import { CHAPTERS } from './story.js';
-import { setupBattle, runBattle, battle, centerOn } from './battle.js';
+import { setupBattle, runBattle, battle, centerOn, restore } from './battle.js';
+import { initSaves, slotScreen, latest } from './saves.js';
 import { saveUnit, makeUnit, growTo } from './rules.js';
 import { talk, menu, notice } from './ui.js';
 import { storyRecap, peopleBook } from './codex.js';
@@ -16,13 +17,8 @@ import { drawDoll, DIRS, makeDoll } from './doll.js';
 setupTouch();
 start();
 
-// ---------- the save ----------
-const SAVE = 'falconbanner-save-v3';
-const load = () => { try { return JSON.parse(localStorage.getItem(SAVE)); } catch (e) { return null; } };
-// the lobby's cloud saves (Pixel Playground, /save.js): pulled once at the start, pushed after every save
-let cloud = null;
-try { cloud = await import('/save.js'); await Promise.race([cloud.pull('falcon-banner', SAVE), new Promise((r) => setTimeout(r, 3000))]); } catch (e) { cloud = null; }
-const store = (s) => { try { localStorage.setItem(SAVE, JSON.stringify(s)); if (cloud) cloud.touch('falcon-banner', SAVE); } catch (e) { /* private mode */ } };
+// ---------- the saves: five files (saves.js) ----------
+await initSaves();
 const fresh = () => ({ ch: 0, party: [], supply: [] });
 // people who join: kept in the order they came, Kael always first
 // (someone who joins late comes at about the party's level, so nobody joins far behind)
@@ -73,20 +69,24 @@ async function title() {
     text('LPC 素材角色・CC-BY-SA 3.0（見 CREDITS）', W / 2, H - 18, '#707890', { align: 'center' });
   });
   await frame();
-  const saved = load();
+  const saved = latest();
   const opts = [{ label: '新遊戲', id: 'new' }];
-  if (saved && saved.ch < CHAPTERS.length) opts.push({ label: '繼續　' + CHAPTERS[saved.ch].title.split('　')[0], id: 'go' });
+  if (saved && saved.ch < CHAPTERS.length) opts.push({ label: '繼續　' + CHAPTERS[saved.ch].title.split('　')[0] + (saved.battle ? '（戰鬥中）' : ''), id: 'go' });
+  if (saved) opts.push({ label: '讀取存檔', id: 'load' });
   if (saved && saved.ch > 0) opts.push({ label: '劇情回顧', id: 'story' }, { label: '人物介紹', id: 'people' });
-  let i;
+  let i, state = null;
   for (;;) {
-    i = await menu(opts, W / 2 - 70, 196, { w: 140, cancel: false, start: saved && saved.ch < CHAPTERS.length ? 1 : 0 });
-    if (opts[i].id === 'story') { await storyRecap(saved.ch); continue; }
-    if (opts[i].id === 'people') { await peopleBook(peopleOf(saved)); continue; }
+    i = await menu(opts, W / 2 - 80, 190, { w: 160, cancel: false, start: saved && saved.ch < CHAPTERS.length ? 1 : 0 });
+    const id = opts[i].id;
+    if (id === 'story') { await storyRecap(saved.ch); continue; }
+    if (id === 'people') { await peopleBook(peopleOf(saved)); continue; }
+    if (id === 'load') { const s = await slotScreen('load'); if (!s) continue; if (s.ch >= CHAPTERS.length) { await notice(['這個檔案已經通關了。', '請選擇其他檔案或開始新遊戲。']); continue; } state = s; break; }
+    state = id === 'go' ? saved : fresh();
     break;
   }
   const black = await fade(true);
   off();
-  return { state: opts[i].id === 'go' ? saved : fresh(), black };
+  return { state, black };
 }
 
 // ---------- a chapter ----------
@@ -98,6 +98,12 @@ async function chapter(state) {
   let B = setupBattle(ch, deployed(state), supply);
   B.lore = state;
   window.B = B;
+  if (state.battle) {
+    const S = state.battle; delete state.battle;
+    restore(S); B.lore = state; playMusic(ch.music[1]);
+    await fade(false, 0.5);
+    return fightIt(state, ch, B, true);
+  }
   if (SKIP) return fightIt(state, ch, B);
   playMusic(ch.music[0]);
   const black = pushLayer(() => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); });
@@ -128,8 +134,8 @@ async function chapter(state) {
   return fightIt(state, ch, B);
 }
 const peopleOf = (state) => state.party.map((p) => ({ id: p.id, lv: p.saved ? p.saved.lv : PEOPLE[p.id].lv }));
-async function fightIt(state, ch, B) {
-  const result = await runBattle();
+async function fightIt(state, ch, B, resume = false) {
+  const result = await runBattle(resume);
   stopMusic(0.4);
   if (result === 'lose') {
     await wait(0.5);
@@ -158,14 +164,16 @@ async function fightIt(state, ch, B) {
   }
   for (const it of A.supply || []) state.supply.push({ id: it, uses: ITEMS[it].uses });
   state.ch++;
-  store(state);
+  // the save: into a file chosen now (the one last used is offered first); B skips it
+  await notice([ch.title.split('　')[0] + '　完', '接下來選擇存檔的位置（按 X 可以不存）。']);
+  await slotScreen('save', state);
   const off = await fade(true, 1);
   const last = state.ch >= CHAPTERS.length;
   const card = pushLayer(() => {
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     ctx.save(); ctx.translate(W / 2, 110); ctx.scale(2, 2); text(last ? '全劇終' : ch.title.split('　')[0] + '　完', 0, -6, '#ffe8a8', { align: 'center' }); ctx.restore();
     text(last ? '感謝遊玩《隼旗戰記》！' : '下一章　「' + CHAPTERS[state.ch].title.split('　')[1] + '」', W / 2, 160, '#c0c8e0', { align: 'center' });
-    text(last ? '七族的隼旗，永遠飄揚。' : '進度已自動存檔', W / 2, 196, '#8090a8', { align: 'center' });
+    text(last ? '七族的隼旗，永遠飄揚。' : state.slot ? '已存入檔案 ' + state.slot : '', W / 2, 196, '#8090a8', { align: 'center' });
     text('按 Z 繼續', W / 2, 250, '#ffffff', { align: 'center' });
   });
   off();

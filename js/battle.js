@@ -13,6 +13,7 @@ import { drawDoll, DIRS, FRAMES, portrait } from './doll.js';
 import { talk, menu, banner, notice } from './ui.js';
 import { equipScreen, statusScreen } from './equip.js';
 import { storyRecap, peopleBook } from './codex.js';
+import { slotScreen } from './saves.js';
 
 const VW = Math.floor(W / T), VH = Math.floor(H / T), E = 10;   // E: pixels a level of height lifts the ground
 const key = (x, y) => x + ',' + y;
@@ -24,7 +25,7 @@ export function setupBattle(ch, party, supply) {
   const map = ch.map, MW = map[0].length, MH = map.length;
   for (const r of map) if (r.length !== MW) throw new Error('ragged map row ' + r);
   setHeights(ch.hm);
-  B = { ch, map, MW, MH, units: [], turn: 1, phase: 'player', cam: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, move: null, atk: null, path: null, fx: [], pops: [], visited: new Set(), shake: 0, flash: 0, supply, over: false, gone: [] };
+  B = { ch, map, MW, MH, units: [], turn: 1, phase: 'player', cam: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, move: null, atk: null, path: null, fx: [], pops: [], visited: new Set(), shake: 0, flash: 0, supply, over: false, gone: [], usedTalks: new Set(), doneWaves: new Set() };
   party.slice(0, ch.slots.length).forEach((p, i) => B.units.push(makeUnit(p.id, 'player', ch.slots[i][0], ch.slots[i][1], null, null, p.saved)));
   for (const [id, x, y, lv, ai, extra] of ch.enemies) B.units.push(makeUnit(id, 'enemy', x, y, lv + (ch.lvAdd || 0), ai, null, extra));
   for (const u of B.units) { refreshLook(u); u.px = u.x; u.py = u.y; }
@@ -575,11 +576,13 @@ async function startOfTurn(side) {
   }
 }
 
-async function playerPhase() {
+async function playerPhase(resume = false) {
   B.phase = 'player'; B.showCur = true; B.turnTag = true;
-  for (const u of players()) { u.acted = false; }
-  await startOfTurn('player');
-  for (const u of players()) if (u.stunNow) { u.acted = true; u.stunNow = false; }
+  if (!resume) {
+    for (const u of players()) { u.acted = false; }
+    await startOfTurn('player');
+    for (const u of players()) if (u.stunNow) { u.acted = true; u.stunNow = false; }
+  }
   // the cursor back on the leader
   const lead = players().find((u) => u.id === 'kael') || players()[0];
   if (lead) { B.cur = { x: lead.x, y: lead.y }; follow(lead.x, lead.y); }
@@ -613,7 +616,8 @@ function moveCursor() {
   }
 }
 async function mapMenu() {
-  const i = await menu([{ label: '部隊一覽' }, { label: '作戰目標' }, { label: '劇情回顧' }, { label: '人物介紹' }, { label: '結束回合' }], W - 120, 40);
+  const i = await menu([{ label: '部隊一覽' }, { label: '作戰目標' }, { label: '劇情回顧' }, { label: '人物介紹' }, { label: '結束回合' }, { label: '存檔' }], W - 120, 40);
+  if (i === 5) { if (B.lore) await slotScreen('save', { ...B.lore, battle: snapshot() }); return null; }
   if (i === 0) { await unitList(); return null; }
   if (i === 1) { await notice([B.ch.title, '目標：' + B.ch.goal, '敗北條件：凱爾陣亡', '第 ' + B.turn + ' 回合']); return null; }
   if (i === 2) { await storyRecap(B.lore ? B.lore.ch : 0); return null; }
@@ -669,7 +673,7 @@ const talkKey = (u, o) => u.id + '>' + o.id;
 async function actions(u, start) {
   for (;;) {
     const foes = targetsFor(u);
-    const talkTo = alive().filter((o) => o !== u && dist(o, u) === 1 && B.ch.talks[talkKey(u, o)] && !B.ch.talks[talkKey(u, o)].used && (o.side === 'enemy' || o.side === 'player'));
+    const talkTo = alive().filter((o) => o !== u && dist(o, u) === 1 && B.ch.talks[talkKey(u, o)] && !B.usedTalks.has(talkKey(u, o)) && (o.side === 'enemy' || o.side === 'player'));
     const hurt = staffOf(u) ? players().filter((o) => o !== u && dist(o, u) === 1 && o.hp < maxHp(o)) : [];
     const v = B.ch.villages[key(u.x, u.y)] && !B.visited.has(key(u.x, u.y));
     const seize = B.ch.seize && u.id === 'kael' && u.x === B.ch.seize[0] && u.y === B.ch.seize[1];
@@ -698,8 +702,8 @@ async function actions(u, start) {
       const lines = B.ch.talks[talkKey(u, o)];
       await talk(lines, B.units);
       // the same person can be won over by more than one; once they have joined, the other talk is spent too
-      for (const k of Object.keys(B.ch.talks)) if (k.endsWith('>' + o.id) && o.side === 'enemy') B.ch.talks[k].used = true;
-      lines.used = true;
+      for (const k of Object.keys(B.ch.talks)) if (k.endsWith('>' + o.id) && o.side === 'enemy') B.usedTalks.add(k);
+      B.usedTalks.add(talkKey(u, o));
       if (o.side === 'enemy') { o.side = 'player'; o.ai = null; o.acted = false; sfx('buff'); sparkle(o, '#a0ffb0'); pop(o, '加入！', '#80ff90', true); await wait(0.6); }
       return 'done';
     }
@@ -905,8 +909,9 @@ async function turnEnd() {
   }
   if (goalOf() === 'survive' && B.turn >= B.ch.turns) { B.over = 'win'; return; }
   B.turn++;
-  for (const R of B.ch.reinforce) if (R.turn === B.turn && !R.done) {
-    R.done = true;
+  for (const [ri, R] of B.ch.reinforce.entries()) if (R.turn === B.turn && !B.doneWaves.has(ri)) {
+    B.doneWaves.add(ri);
+    if (!R.say) await banner('敵方援軍出現！', '#ff8a5a');
     for (const [id, x, y, lv, ai, extra] of R.units) { if (unitAt(x, y)) continue; const u = makeUnit(id, 'enemy', x, y, lv + (B.ch.lvAdd || 0), ai, null, extra); refreshLook(u); u.px = x; u.py = y; u.fade = 0; B.units.push(u); }
     centerOn(R.units[0][1], R.units[0][2]);
     for (let k = 0; k < 1; k += clock.dt * 2) { for (const u of B.units) if (u.fade < 1) u.fade = Math.min(1, k + 0.01); await frame(); }
@@ -915,10 +920,28 @@ async function turnEnd() {
   }
 }
 
+// ---------- saving in the middle of a battle ----------
+// everything that changes in a battle: every soldier as they stand, the turn, the view, what has been used up
+const KEEP = ['id', 'name', 'race', 'cls', 'lv', 'exp', 'body', 'side', 'x', 'y', 'ai', 'roused', 'stats', 'base', 'items', 'gear', 'boss', 'skills', 'ghost',
+  'acted', 'traits', 'wexp', 'arts', 'guards', 'wp', 'hp', 'yields', 'yielded', 'spoke', 'stun', 'heldOnce', 'dead', 'gone', 'dir'];
+export function snapshot() {
+  return {
+    turn: B.turn, rot: B.rot, visited: [...B.visited], usedTalks: [...B.usedTalks], doneWaves: [...B.doneWaves], supply: B.supply.map((it) => ({ ...it })),
+    units: B.units.map((u) => Object.fromEntries(KEEP.map((k) => [k, u[k] === undefined ? null : JSON.parse(JSON.stringify(u[k]))]))),
+  };
+}
+export function restore(S) {
+  B.turn = S.turn; B.visited = new Set(S.visited); B.usedTalks = new Set(S.usedTalks); B.doneWaves = new Set(S.doneWaves); B.supply = S.supply;
+  B.units = S.units.map((v, i) => { const u = { ...v, uid: 9000 + i }; for (const k of Object.keys(u)) if (u[k] === null) delete u[k]; u.px = u.x; u.py = u.y; refreshLook(u); return u; });
+  B.gone = B.units.filter((u) => u.gone);
+  if (S.rot) { B.rot = S.rot; B.ground = groundFor(B.rot); }
+  const k = B.units.find((u) => u.id === 'kael'); B.cur = { x: k.x, y: k.y }; centerOn(k.x, k.y, true);
+}
+
 // ---------- the whole battle ----------
-export async function runBattle() {
+export async function runBattle(resume = false) {
   for (;;) {
-    await playerPhase();
+    await playerPhase(resume); resume = false;
     if (B.over) break;
     clearMarks();
     await enemyPhase();

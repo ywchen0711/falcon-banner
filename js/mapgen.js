@@ -199,7 +199,7 @@ export function waves(map, turns, foes, every = 1) {
   for (let y = 0; y < MH - 5; y++) for (const x of [0, MW - 1]) if (TERRAIN[map[y][x]].cost !== Infinity) edge.push([x, y]);
   for (let t = 2; t <= turns; t += every) {
     const units = [];
-    for (let i = 0; i < 2 + (t > turns / 2 ? 1 : 0); i++) { const [cls, , lv] = foes[(t + i) % foes.length], [x, y] = edge[(t * 7 + i * 5) % edge.length]; units.push([cls, x, y, lv, 'charge']); }
+    for (let i = 0; i < 3 + (t > turns / 2 ? 1 : 0); i++) { const [cls, , lv] = foes[(t + i) % foes.length], [x, y] = edge[(t * 7 + i * 5) % edge.length]; units.push([cls, x, y, lv, 'charge']); }
     out.push({ turn: t, units });
   }
   return out;

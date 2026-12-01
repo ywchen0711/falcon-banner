@@ -6,7 +6,8 @@ const GOALS = { boss: '擊敗敵將', seize: '壓制王座', escape: '讓凱爾�
 // one chapter: o.kind / o.seed make the map; o.foes the rank and file [class, count, level]; o.boss [class or person,
 // level, { name, items, gear, hp }] (a plain soldier made a named foe); o.recruits [[person, level]] stand waiting
 function C(o) {
-  const foes = [...o.foes, ...(o.recruits || []).map(([id, lv]) => [id, 1, lv, 'stay'])];
+  // (one more of every kind than the story names: the later waves come on top, see story.js)
+  const foes = [...o.foes.map(([c, n, lv]) => [c, n ? n + 1 : 0, lv]), ...(o.recruits || []).map(([id, lv]) => [id, 1, lv, 'stay'])];
   const boss = o.boss && [o.boss[0], o.boss[1], o.boss[2] && { boss: true, ...o.boss[2] }];
   const m = makeMap({ kind: o.kind, seed: o.seed, goal: o.type, foes, boss, slots: o.slots || 12 });
   const ch = {

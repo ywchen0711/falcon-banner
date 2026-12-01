@@ -817,10 +817,36 @@ const HAND = [
 // ---------- the forty-five chapters ----------
 // the hand-drawn ones take their place among the others, their foes grown to fit (lvAdd) and their titles renumbered
 import { MORE } from './story2.js';
+import { TERRAIN, PEOPLE, CLASSES } from './data.js';
 const PLACE = { 1: [0, 0], 10: [1, 5], 16: [2, 7], 21: [3, 9], 26: [4, 10], 31: [5, 12], 35: [6, 14], 42: [7, 18], 45: [8, 19] };
 const NUM = (n) => { const d = '零一二三四五六七八九'; return n <= 10 ? (n === 10 ? '十' : d[n]) : n < 20 ? '十' + d[n - 10] : d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : ''); };
 export const CHAPTERS = [];
 for (let n = 1; n <= 45; n++) {
   if (PLACE[n]) { const [i, add] = PLACE[n], ch = HAND[i]; ch.lvAdd = add; if (n !== 45) ch.title = '第' + NUM(n) + '章　' + ch.title.split('　')[1]; CHAPTERS.push(ch); }
   else CHAPTERS.push(MORE[n]);
+}
+
+// ---------- the waves: every chapter but those to be held gets foes coming in, in batches ----------
+// at turns 3, 5 and 7 (and 9 later in the story), two to four of the chapter's own kinds of foe come in from the
+// map's far edges (the top row, and the sides of its upper half), away from where the party started
+for (const [i, ch] of CHAPTERS.entries()) {
+  if (ch.type === 'survive') continue;
+  const n = i + 1, kinds = ch.enemies.filter((e) => !PEOPLE[e[0]] && !(e[5] && e[5].boss));
+  if (!kinds.length) continue;
+  const MW = ch.map[0].length, MH = ch.map.length, far = (x, y) => Math.min(...ch.slots.map(([sx, sy]) => Math.abs(sx - x) + Math.abs(sy - y)));
+  const edge = [];
+  for (let x = 0; x < MW; x++) edge.push([x, 0]);
+  for (let y = 1; y < MH / 2; y++) edge.push([0, y], [MW - 1, y]);
+  const turns = n >= 20 ? [3, 5, 7, 9] : [3, 5, 7], size = 2 + Math.floor(n / 15);
+  turns.forEach((t, w) => {
+    const units = [];
+    for (let j = 0; j < size; j++) {
+      const [cls, , , lv] = kinds[(w * 3 + j) % kinds.length], fly = (CLASSES[cls].skills || []).includes('fly');
+      const spots = edge.filter(([x, y]) => { const T = TERRAIN[ch.map[y][x]]; return (T.cost !== Infinity || (fly && T.fly)) && far(x, y) >= 7 && !units.some((u) => u[1] === x && u[2] === y); });
+      if (!spots.length) continue;
+      const [x, y] = spots[(n * 7 + w * 5 + j * 11) % spots.length];
+      units.push([cls, x, y, lv, 'charge']);
+    }
+    if (units.length) ch.reinforce.push({ turn: t, units });
+  });
 }
