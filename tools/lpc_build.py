@@ -173,6 +173,15 @@ PIECES = {
     'dragonspear': ('weapons/polearm/weapon_polearm_dragonspear', M, 'steel'),
     'mace': ('weapons/blunt/weapon_blunt_mace', M, 'mace'),
     'rapier': ('weapons/sword/weapon_sword_rapier', M, 'rapier'),
+    # the friends met later
+    'body_male_pale': ('body/body', M, 'fur_white'),
+    'hair_long_blonde': ('hair/long/hair_long', F, 'blonde'),
+    'hair_long_raven': ('hair/long/hair_long_straight', F, 'raven'),
+    'hair_bedhead_blue': ('hair/short/hair_bedhead', M, 'blue'),
+    'robe_f_red': ('torso/shirts/torso_clothes_robe', F, 'red'),
+    'tunic_f_blue': ('torso/shirts/torso_clothes_tunic', F, 'blue'),
+    'vest_m_black': ('torso/shirts/sleeveless/torso_clothes_sleeveless', M, 'black'),
+    'shirt_m_green': ('torso/shirts/longsleeve/torso_clothes_longsleeve', M, 'green'),
 }
 
 

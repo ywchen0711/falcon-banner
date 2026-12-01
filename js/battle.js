@@ -25,7 +25,7 @@ export function setupBattle(ch, party, supply) {
   setHeights(ch.hm);
   B = { ch, map, MW, MH, units: [], turn: 1, phase: 'player', cam: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, move: null, atk: null, path: null, fx: [], pops: [], visited: new Set(), shake: 0, flash: 0, supply, over: false, gone: [] };
   party.slice(0, ch.slots.length).forEach((p, i) => B.units.push(makeUnit(p.id, 'player', ch.slots[i][0], ch.slots[i][1], null, null, p.saved)));
-  for (const [id, x, y, lv, ai] of ch.enemies) B.units.push(makeUnit(id, 'enemy', x, y, lv, ai));
+  for (const [id, x, y, lv, ai, extra] of ch.enemies) B.units.push(makeUnit(id, 'enemy', x, y, lv, ai, null, extra));
   for (const u of B.units) { refreshLook(u); u.px = u.x; u.py = u.y; }
   B.rot = 0; B.grounds = [];
   B.ground = groundFor(0);
@@ -59,8 +59,33 @@ function groundFor(r) {
   for (let vy = 0; vy < vh; vy++) { let row = ''; for (let vx = 0; vx < vw; vx++) { const [x, y] = M(vx, vy, r); row += B.map[y][x]; } rows.push(row); }
   return (B.grounds[r] = drawGround({ ...B.ch, map: rows }, r));
 }
+// how each kind of place paints its ground: the terrain or floor for each part, and a colour over everything
+const LOOKS = {
+  village: { ground: 'grass', road: 'dirt', floor: 'floor:stone', wall: 'wall:stone', water: 'water', rock: 'dirt', sand: 'sand' },
+  forest: { ground: 'grass', road: 'dirt', floor: 'floor:stone', wall: 'wall:stone', water: 'water', rock: 'dirt', sand: 'sand', tint: 'night' },
+  mountain: { ground: 'grass', road: 'dirt', floor: 'floor:slab', wall: 'wall:white', water: 'water', rock: 'dirt', sand: 'sand', tint: 'snow' },
+  nether: { ground: 'darkdirt', road: 'dirt', floor: 'floor:stone', wall: 'wall:stone', water: 'murk', rock: 'darkdirt', sand: 'dirt', lava: 'lava', void: 'hole', tint: 'mist' },
+  canyon: { ground: 'sand', road: 'dirt', floor: 'floor:flag', wall: 'wall:cave', water: 'water', rock: 'rock', sand: 'sand', lava: 'lava', void: 'hole', tint: 'dusk' },
+  capital: { ground: 'grass', road: 'floor:cobble', floor: 'floor:tiles', wall: 'wall:stone', water: 'water', rock: 'dirt', sand: 'sand' },
+  sky: { ground: 'floor:slab', road: 'floor:flag', floor: 'floor:flag', wall: 'wall:white', water: 'water', rock: 'floor:slab', cloud: 'floor:slab', bridge: 'floor:plank', void: 'void', tint: 'sky' },
+  abyss: { ground: 'darkdirt', road: 'dirt', floor: 'floor:slate', wall: 'wall:cave', water: 'murk', rock: 'rock', sand: 'dirt', lava: 'lava', void: 'hole', bridge: 'floor:plank', cloud: 'floor:slate', tint: 'abyss' },
+  cave: { ground: 'darkdirt', road: 'dirt', floor: 'floor:stone', wall: 'wall:cave', water: 'murk', rock: 'rock', sand: 'dirt', lava: 'lava', void: 'hole', tint: 'night' },
+  desert: { ground: 'sand', road: 'dirt', floor: 'floor:flag', wall: 'wall:cave', water: 'water', rock: 'rock', sand: 'sand', lava: 'lava', void: 'hole', tint: 'dusk' },
+};
+const PART = { '.': 'ground', f: 'ground', g: 'ground', C: 'ground', H: 'ground', ',': 'road', V: 'road', X: 'road', k: 'floor', T: 'floor', p: 'floor', F: 'floor', '#': 'wall', w: 'water', b: 'water', m: 'rock', s: 'sand', l: 'lava', v: 'void', c: 'cloud' };
+// a theme by name: the legend renderGround needs (every letter), the order its layers go down in, and the tint
+function themeOf(t) {
+  if (typeof t !== 'string') return t;
+  const L = LOOKS[t], sky = L.tint === 'sky', legend = {};
+  for (const [ch, part] of Object.entries(PART)) legend[ch] = ch === 'b' && L.bridge ? L.bridge : L[part] || L.ground;
+  if (sky) delete legend.v;
+  const order = [...new Set(Object.values(legend))].filter((n) => (sky || n !== L.ground) && !n.startsWith('wall:')).sort((a, b) => a.startsWith('floor:') - b.startsWith('floor:'));
+  order.push(L.wall);
+  return { base: sky ? null : L.ground, legend, order, tint: L.tint };
+}
 function drawGround(ch, r = 0) {
-  const th = ch.theme, A = atlas('terrain'), MW = ch.map[0].length, MH = ch.map.length;
+  const th = themeOf(ch.theme), A = atlas('terrain'), MW = ch.map[0].length, MH = ch.map.length;
+
   const sky = th.tint === 'sky';
   const c = renderGround(ch.map, th.legend, th.order, sky ? null : th.base);
   // the sky: clouds drifting under the floating islands (drawn under everything)
@@ -85,6 +110,10 @@ function drawGround(ch, r = 0) {
     // turned, the houses' tall pictures no longer fit their squares: their roofs are shown instead
     if (r && (ch0 === 'H' || ch0 === 'V')) { const B2 = atlas('base'); g.drawImage(B2, (ch0 === 'V' ? 3 : 1) * T, (ch0 === 'V' ? 10 : 13) * T, T, T, x * T, y * T, T, T); }
     if (ch0 === 'C') { g.drawImage(A, 672, 576, 32, 32, x * T, y * T, T, T); }
+    // the way out: a ring of pale light
+    if (ch0 === 'X') { g.strokeStyle = 'rgba(160,230,255,0.9)'; g.lineWidth = 2; g.beginPath(); g.ellipse(x * T + 16, y * T + 16, 12, 8, 0, 0, 7); g.stroke(); g.fillStyle = 'rgba(160,230,255,0.25)'; g.fill(); }
+    // a stone column, seen from above: its round top and its shadow
+    if (ch0 === 'p') { g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.ellipse(x * T + 19, y * T + 20, 12, 9, 0, 0, 7); g.fill(); g.fillStyle = '#a8a0b0'; g.beginPath(); g.arc(x * T + 16, y * T + 15, 11, 0, 7); g.fill(); g.fillStyle = '#d8d0e0'; g.beginPath(); g.arc(x * T + 14, y * T + 13, 6, 0, 7); g.fill(); }
     if (ch0 === 'T') {
       // a throne or an altar: a gold seat on a red carpet
       g.fillStyle = '#7a1820'; g.fillRect(x * T + 4, y * T, T - 8, T); g.fillStyle = '#c8a040'; g.fillRect(x * T + 8, y * T + 4, T - 16, T - 10);
@@ -391,6 +420,7 @@ export async function fight(a, d) {
     att.anim = null; att.ox = att.oy = 0;
     await wait(0.25);
     if (def.hp <= 0) { await fall(def); break; }
+    if (def.yielded) break;
   }
   await wait(0.3);
   off();
@@ -403,6 +433,12 @@ export async function fight(a, d) {
 }
 // someone at 0 HP: a foe dies; one of ours other than Kael is carried off the field and will be back next chapter
 async function fall(u) {
+  // a foe who yields joins instead of falling
+  if (u.yields) {
+    await talk(B.ch.bossDeath || [], B.units);
+    u.hp = 1; u.side = 'player'; u.yielded = true; u.ai = null; u.acted = true; sparkle(u, '#a0ffb0'); pop(u, '加入！', '#80ff90', true);
+    return;
+  }
   sfx('die');
   if (u.boss && B.ch.bossDeath) await talk(B.ch.bossDeath, B.units);
   if (u.id === 'kael') await talk([['kael', '可惡……我……還不能……倒在這裡……']], B.units);
@@ -555,8 +591,10 @@ async function actions(u, start) {
     const hurt = staffOf(u) ? players().filter((o) => o !== u && dist(o, u) === 1 && o.hp < maxHp(o)) : [];
     const v = B.ch.villages[key(u.x, u.y)] && !B.visited.has(key(u.x, u.y));
     const seize = B.ch.seize && u.id === 'kael' && u.x === B.ch.seize[0] && u.y === B.ch.seize[1];
+    const escape = goalOf() === 'escape' && u.id === 'kael' && B.map[u.y][u.x] === 'X';
     const opts = [];
     if (seize) opts.push({ label: '壓制', id: 'seize' });
+    if (escape) opts.push({ label: '脫離', id: 'escape' });
     if (foes.length) opts.push({ label: '攻擊', id: 'attack' });
     if (hurt.length) opts.push({ label: '治癒', id: 'heal' });
     if (talkTo.length) opts.push({ label: '對話', id: 'talk' });
@@ -568,6 +606,7 @@ async function actions(u, start) {
     const id = opts[i].id;
     if (id === 'wait') return 'done';
     if (id === 'seize') { sfx('level'); await banner('壓制完成！', '#ffd040'); B.over = 'win'; return 'done'; }
+    if (id === 'escape') { sfx('warp'); await banner('成功脫離！', '#a0e0ff'); B.over = 'win'; return 'done'; }
     if (id === 'attack') { const r = await chooseTarget(u, foes); if (r) return 'done'; continue; }
     if (id === 'heal') { const r = await chooseHeal(u, hurt); if (r) return 'done'; continue; }
     if (id === 'talk') {
@@ -750,12 +789,16 @@ async function enemyAct(e) {
 }
 
 // ---------- the turn's end ----------
+// goals: boss (the named foe falls or yields), seize (Kael takes the throne), escape (Kael reaches the way out),
+// rout (no foe left), survive (hold out to the end of the given turn)
+const goalOf = () => B.ch.type || (B.ch.seize ? 'seize' : 'boss');
 async function checkEnd() {
   if (B.over) return;
   const k = B.units.find((u) => u.id === 'kael');
   if (k.dead) { B.over = 'lose'; return; }
-  const boss = B.units.find((u) => u.boss);
-  if (!B.ch.seize && boss && boss.dead) B.over = 'win';
+  const g = goalOf(), boss = B.units.find((u) => u.boss);
+  if (g === 'boss' && boss && (boss.dead || boss.yielded)) B.over = 'win';
+  if (g === 'rout' && !enemies().length) B.over = 'win';
 }
 async function turnEnd() {
   // forts and thrones heal whoever stands in them
@@ -763,10 +806,11 @@ async function turnEnd() {
     const t = terrain(B.map, u.x, u.y);
     if (t.heal && u.hp < maxHp(u)) { const h = Math.max(1, Math.floor(maxHp(u) * t.heal)); u.hp = Math.min(maxHp(u), u.hp + h); pop(u, '+' + h, '#80ff90'); }
   }
+  if (goalOf() === 'survive' && B.turn >= B.ch.turns) { B.over = 'win'; return; }
   B.turn++;
   for (const R of B.ch.reinforce) if (R.turn === B.turn && !R.done) {
     R.done = true;
-    for (const [id, x, y, lv, ai] of R.units) { if (unitAt(x, y)) continue; const u = makeUnit(id, 'enemy', x, y, lv, ai); refreshLook(u); u.px = x; u.py = y; u.fade = 0; B.units.push(u); }
+    for (const [id, x, y, lv, ai, extra] of R.units) { if (unitAt(x, y)) continue; const u = makeUnit(id, 'enemy', x, y, lv, ai, null, extra); refreshLook(u); u.px = x; u.py = y; u.fade = 0; B.units.push(u); }
     centerOn(R.units[0][1], R.units[0][2]);
     for (let k = 0; k < 1; k += clock.dt * 2) { for (const u of B.units) if (u.fade < 1) u.fade = Math.min(1, k + 0.01); await frame(); }
     for (const u of B.units) if (u.fade !== undefined && u.fade < 1) u.fade = 1;
@@ -783,6 +827,7 @@ export async function runBattle() {
     await enemyPhase();
     if (B.over) break;
     await turnEnd();
+    if (B.over) break;
   }
   clearMarks(); B.showCur = false;
   return B.over;

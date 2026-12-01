@@ -18,7 +18,10 @@ start();
 // ---------- the save ----------
 const SAVE = 'falconbanner-save-v2';
 const load = () => { try { return JSON.parse(localStorage.getItem(SAVE)); } catch (e) { return null; } };
-const store = (s) => { try { localStorage.setItem(SAVE, JSON.stringify(s)); } catch (e) { /* private mode */ } };
+// the lobby's cloud saves (Pixel Playground, /save.js): pulled once at the start, pushed after every save
+let cloud = null;
+try { cloud = await import('/save.js'); await Promise.race([cloud.pull('falcon-banner', SAVE), new Promise((r) => setTimeout(r, 3000))]); } catch (e) { cloud = null; }
+const store = (s) => { try { localStorage.setItem(SAVE, JSON.stringify(s)); if (cloud) cloud.touch('falcon-banner', SAVE); } catch (e) { /* private mode */ } };
 const fresh = () => ({ ch: 0, party: [], supply: [] });
 // people who join: kept in the order they came, Kael always first
 function join(state, id) { if (!state.party.some((p) => p.id === id)) state.party.push({ id, saved: null }); }

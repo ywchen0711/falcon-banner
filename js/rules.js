@@ -11,16 +11,20 @@ export function generic(cls, lv, k = 0) {
   return { name: CLASSES[cls].name, race: G.race, cls, lv, body: G.body || 'm', stats, base: G.looks[k % G.looks.length], items, gear: G.gear(k), ghost: G.ghost };
 }
 // a soldier from a person's sheet (PEOPLE) or a plain one (GENERICS); saved: their state from an earlier chapter
-export function makeUnit(who, side, x, y, lv, ai, saved = null) {
-  const P = PEOPLE[who] || generic(who, lv, uid);
+// extra: a plain soldier made a named foe ({ name, boss, items, gear, hp: extra HP })
+export function makeUnit(who, side, x, y, lv, ai, saved = null, extra = null) {
+  const P = { ...(PEOPLE[who] || generic(who, lv, uid)), ...(extra || {}) };
   const u = {
     uid: ++uid, id: PEOPLE[who] ? who : null, name: P.name, race: P.race, cls: P.cls, lv: P.lv || lv, exp: 0, body: P.body, side, x, y, ai: ai || null,
-    stats: P.stats.slice(), base: P.base, items: P.items.map((id) => ({ id, uses: ITEMS[id].uses })), gear: { ...P.gear }, boss: !!P.boss,
+    stats: P.stats.slice(), base: P.base, items: P.items.map((id) => ({ id, uses: ITEMS[id].uses })), gear: { ...P.gear }, boss: !!P.boss && side === 'enemy',
     skills: (P.skills || []).slice(), ghost: !!P.ghost, dir: side === 'player' ? 3 : 1, acted: false,
   };
   // a named foe met later stronger than their sheet: grown to the chapter's level
   if (PEOPLE[who] && side === 'enemy' && lv && lv > P.lv) for (let l = P.lv; l < lv; l++) levelUp(u, () => 0.5);
+  if (extra && extra.items) u.items = extra.items.map((id) => ({ id, uses: ITEMS[id].uses }));
   if (saved) Object.assign(u, { lv: saved.lv, exp: saved.exp, stats: saved.stats.slice(), items: saved.items.map((i) => ({ ...i })), gear: { ...saved.gear }, skills: saved.skills.slice() });
+  if (extra && extra.hp) u.stats[0] += extra.hp;
+  u.yields = !!P.yields;
   u.hp = u.stats[0];
   return u;
 }
