@@ -1,4 +1,4 @@
-// The story: nine chapters. Each is a map (letters for the ground, digits for its height), who stands where, what
+// The story: the nine chapters drawn by hand (story2.js has the thirty-six between them). Each is a map (letters for the ground, digits for its height), who stands where, what
 // is said before, during and after, and what changes in the party when it is won.
 //
 // A thousand years ago the seven races (神 celestials, 仙 immortals, 人 humans, 妖 yokai, 龍 dragons, 鬼 the dead,
@@ -19,7 +19,7 @@ const THEMES = {
   abyss: { base: 'darkdirt', legend: { '.': 'darkdirt', ',': 'dirt', m: 'rock', l: 'lava', k: 'floor:slate', T: 'floor:slate', p: 'floor:slate', '#': 'wall:cave', v: 'hole', b: 'floor:plank', C: 'darkdirt' }, order: ['dirt', 'rock', 'lava', 'hole', 'floor:slate', 'floor:plank', 'wall:cave'], tint: 'abyss' },
 };
 
-export const CHAPTERS = [
+const HAND = [
   // ======================================================================== 1
   {
     title: '第一章　邊境的烽火', goal: '擊敗山賊頭目 葛拉克', theme: THEMES.village, music: ['village', 'battle', 'danger'],
@@ -813,3 +813,14 @@ export const CHAPTERS = [
     after: {},
   },
 ];
+
+// ---------- the forty-five chapters ----------
+// the hand-drawn ones take their place among the others, their foes grown to fit (lvAdd) and their titles renumbered
+import { MORE } from './story2.js';
+const PLACE = { 1: [0, 0], 10: [1, 5], 16: [2, 7], 21: [3, 9], 26: [4, 10], 31: [5, 12], 35: [6, 14], 42: [7, 18], 45: [8, 19] };
+const NUM = (n) => { const d = '零一二三四五六七八九'; return n <= 10 ? (n === 10 ? '十' : d[n]) : n < 20 ? '十' + d[n - 10] : d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : ''); };
+export const CHAPTERS = [];
+for (let n = 1; n <= 45; n++) {
+  if (PLACE[n]) { const [i, add] = PLACE[n], ch = HAND[i]; ch.lvAdd = add; if (n !== 45) ch.title = '第' + NUM(n) + '章　' + ch.title.split('　')[1]; CHAPTERS.push(ch); }
+  else CHAPTERS.push(MORE[n]);
+}

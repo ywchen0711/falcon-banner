@@ -7,11 +7,12 @@ import { frame, wait, clock, view, pushLayer } from './core.js';
 import { sfx, playMusic } from './audio.js';
 import { renderGround, house } from './tiles.js';
 import { atlas } from './assets.js';
-import { ITEMS, CLASSES, STAT_NAMES } from './data.js';
+import { ITEMS, CLASSES, STAT_NAMES, PEOPLE } from './data.js';
 import { makeUnit, refreshLook, weaponOf, reach, pathTo, threat, terrain, dist, inRange, forecast, resolve, foeOf, stat, maxHp, expFor, levelUp, canWield, equipWeapon, has, height, setHeights, staffOf, healAmount } from './rules.js';
 import { drawDoll, DIRS, FRAMES, portrait } from './doll.js';
 import { talk, menu, banner, notice } from './ui.js';
 import { equipScreen, statusScreen } from './equip.js';
+import { storyRecap, peopleBook } from './codex.js';
 
 const VW = Math.floor(W / T), VH = Math.floor(H / T), E = 10;   // E: pixels a level of height lifts the ground
 const key = (x, y) => x + ',' + y;
@@ -25,7 +26,7 @@ export function setupBattle(ch, party, supply) {
   setHeights(ch.hm);
   B = { ch, map, MW, MH, units: [], turn: 1, phase: 'player', cam: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, move: null, atk: null, path: null, fx: [], pops: [], visited: new Set(), shake: 0, flash: 0, supply, over: false, gone: [] };
   party.slice(0, ch.slots.length).forEach((p, i) => B.units.push(makeUnit(p.id, 'player', ch.slots[i][0], ch.slots[i][1], null, null, p.saved)));
-  for (const [id, x, y, lv, ai, extra] of ch.enemies) B.units.push(makeUnit(id, 'enemy', x, y, lv, ai, null, extra));
+  for (const [id, x, y, lv, ai, extra] of ch.enemies) B.units.push(makeUnit(id, 'enemy', x, y, lv + (ch.lvAdd || 0), ai, null, extra));
   for (const u of B.units) { refreshLook(u); u.px = u.x; u.py = u.y; }
   B.rot = 0; B.grounds = [];
   B.ground = groundFor(0);
@@ -135,10 +136,15 @@ const turnVec = (dx, dy, r = B.rot) => (r === 0 ? [dx, dy] : r === 1 ? [-dy, dx]
 const unturn = (dx, dy) => turnVec(dx, dy, (4 - B.rot) % 4);
 const DIRV = [[0, -1], [-1, 0], [0, 1], [1, 0]];
 const screenDir = (d) => { const [x, y] = turnVec(...DIRV[d]); return DIRV.findIndex(([a, b]) => a === x && b === y); };
+// the old picture turns away and fades while the new one shows, so it is clear which way the view went
 function turnView(q) {
-  B.rot = (B.rot + q) % 4; B.ground = groundFor(B.rot); B.turnFlash = 0.6; sfx('cursor');
+  const snap = canvas(ctx.canvas.width, ctx.canvas.height); snap.x.drawImage(ctx.canvas, 0, 0);
+  B.turnAnim = { snap, dir: q === 1 ? 1 : -1, t: 0 };
+  B.rot = (B.rot + q) % 4; B.ground = groundFor(B.rot); sfx('cursor');
   centerOn(B.cur.x, B.cur.y, true);
 }
+// a view narrower or shorter than the screen (a turned map) sits in the middle of it
+const margin = () => { const [vw, vh] = viewSize(); return [Math.max(0, (VW - vw) * T / 2), Math.max(0, (VH - vh) * T / 2)]; };
 
 // ---------- camera ----------
 function centerOn(x, y, now = false) {
@@ -181,7 +187,8 @@ function cliff(x, top, bottom) {
 }
 function drawBattle() {
   stepCamera();
-  const ox = -Math.round(B.cam.x) + (B.shake ? Math.round((Math.random() - 0.5) * B.shake) : 0), oy = -Math.round(B.cam.y);
+  const [mx, my] = margin();
+  const ox = -Math.round(B.cam.x) + mx + (B.shake ? Math.round((Math.random() - 0.5) * B.shake) : 0), oy = -Math.round(B.cam.y) + my;
   if (B.shake) B.shake = Math.max(0, B.shake - clock.dt * 40);
   ctx.save(); ctx.translate(ox, oy);
   const pulse = 0.5 + Math.sin(clock.t * 4) * 0.12, [vw, vh] = viewSize();
@@ -229,7 +236,12 @@ function drawBattle() {
   }
   ctx.restore();
   if (B.flash) { ctx.fillStyle = `rgba(255,255,255,${Math.min(1, B.flash)})`; ctx.fillRect(0, 0, W, H); B.flash = Math.max(0, B.flash - clock.dt * 4); }
-  if (B.turnFlash) { ctx.fillStyle = `rgba(0,0,0,${B.turnFlash})`; ctx.fillRect(0, 0, W, H); B.turnFlash = Math.max(0, B.turnFlash - clock.dt * 3); }
+  if (B.turnAnim) {
+    const A = B.turnAnim; A.t += clock.dt * 3.5; const k = Math.min(1, A.t), e = k * k * (3 - 2 * k);
+    ctx.save(); ctx.globalAlpha = 1 - e; ctx.translate(W / 2, H / 2); ctx.rotate(A.dir * e * Math.PI / 2); ctx.scale(1 - e * 0.25, 1 - e * 0.25);
+    ctx.drawImage(A.snap, -W / 2, -H / 2, W, H); ctx.restore();
+    if (k >= 1) B.turnAnim = null;
+  }
   if (B.dark) { ctx.fillStyle = `rgba(30,0,40,${B.dark})`; ctx.fillRect(0, 0, W, H); }
   if (B.showCur && !B.busy) hud();
 }
@@ -255,7 +267,7 @@ function drawUnit(u) {
 
 // the panels: who is under the cursor, and the ground
 function hud() {
-  const c = B.cur, u = unitAt(c.x, c.y), right = V(c.x, c.y)[0] - B.cam.x / T < VW / 2;
+  const c = B.cur, u = unitAt(c.x, c.y), right = V(c.x, c.y)[0] - B.cam.x / T + margin()[0] / T < VW / 2;
   // (on the right it sits below the music button)
   const px = right ? W - 132 : 4, py = right ? 28 : 4;
   if (u) {
@@ -533,10 +545,12 @@ function moveCursor() {
   }
 }
 async function mapMenu() {
-  const i = await menu([{ label: '部隊一覽' }, { label: '作戰目標' }, { label: '結束回合' }], W - 120, 40);
+  const i = await menu([{ label: '部隊一覽' }, { label: '作戰目標' }, { label: '劇情回顧' }, { label: '人物介紹' }, { label: '結束回合' }], W - 120, 40);
   if (i === 0) { await unitList(); return null; }
   if (i === 1) { await notice([B.ch.title, '目標：' + B.ch.goal, '敗北條件：凱爾陣亡', '第 ' + B.turn + ' 回合']); return null; }
-  if (i === 2) { for (const u of players()) u.acted = true; return 'end'; }
+  if (i === 2) { await storyRecap(B.lore ? B.lore.ch : 0); return null; }
+  if (i === 3) { const ids = new Set([...(B.lore ? B.lore.party.map((p) => p.id) : []), ...players().filter((u) => u.id).map((u) => u.id)]); await peopleBook([...ids].map((id) => ({ id, lv: (players().find((u) => u.id === id) || {}).lv || PEOPLE[id].lv }))); return null; }
+  if (i === 4) { for (const u of players()) u.acted = true; return 'end'; }
   return null;
 }
 async function unitList() {
@@ -600,7 +614,7 @@ async function actions(u, start) {
     if (talkTo.length) opts.push({ label: '對話', id: 'talk' });
     if (v) opts.push({ label: terrain(B.map, u.x, u.y).name === '村莊' ? '拜訪' : '打開', id: 'visit' });
     opts.push({ label: '物品', id: 'items' }, { label: '裝備', id: 'gear' }, { label: '待命', id: 'wait' });
-    const sx = (V(u.px, u.py)[0] * T - B.cam.x) < W / 2 ? W - 100 : 20;
+    const sx = (V(u.px, u.py)[0] * T - B.cam.x + margin()[0]) < W / 2 ? W - 100 : 20;
     const i = await menu(opts, sx, 84);
     if (i < 0) return 'back';
     const id = opts[i].id;
@@ -703,7 +717,8 @@ async function chooseTarget(u, foes) {
     if (input.pressed('a')) {
       sfx('ok'); off(); B.mark = null; B.showCur = false;
       const d = foes[k];
-      if (d.boss && B.ch.bossTalk && B.ch.bossTalk[d.id] && !d.spoke) { d.spoke = true; await talk(B.ch.bossTalk[d.id], B.units); }
+      const bt = d.boss && B.ch.bossTalk && B.ch.bossTalk[d.id || 'boss'];
+      if (bt && !d.spoke) { d.spoke = true; await talk(bt, B.units); }
       await fight(u, d);
       B.showCur = true;
       return true;
@@ -714,7 +729,7 @@ async function chooseTarget(u, foes) {
 function forecastWindow(a, d) {
   const { A, D } = forecast(a, d, B.map, a, B.units);
   return pushLayer(() => {
-    const x = (V(a.px, a.py)[0] * T - B.cam.x) < W / 2 ? W - 172 : 8, y = 40, w = 164;
+    const x = (V(a.px, a.py)[0] * T - B.cam.x + margin()[0]) < W / 2 ? W - 172 : 8, y = 40, w = 164;
     windowBox(x, y, w, 146);
     text(a.name, x + 40, y + 8, '#c8dcff', { align: 'center' }); text(d.name, x + w - 40, y + 8, '#ffa0a0', { align: 'center' });
     const wa = weaponOf(a), wd = weaponOf(d);
@@ -810,7 +825,7 @@ async function turnEnd() {
   B.turn++;
   for (const R of B.ch.reinforce) if (R.turn === B.turn && !R.done) {
     R.done = true;
-    for (const [id, x, y, lv, ai, extra] of R.units) { if (unitAt(x, y)) continue; const u = makeUnit(id, 'enemy', x, y, lv, ai, null, extra); refreshLook(u); u.px = x; u.py = y; u.fade = 0; B.units.push(u); }
+    for (const [id, x, y, lv, ai, extra] of R.units) { if (unitAt(x, y)) continue; const u = makeUnit(id, 'enemy', x, y, lv + (B.ch.lvAdd || 0), ai, null, extra); refreshLook(u); u.px = x; u.py = y; u.fade = 0; B.units.push(u); }
     centerOn(R.units[0][1], R.units[0][2]);
     for (let k = 0; k < 1; k += clock.dt * 2) { for (const u of B.units) if (u.fade < 1) u.fade = Math.min(1, k + 0.01); await frame(); }
     for (const u of B.units) if (u.fade !== undefined && u.fade < 1) u.fade = 1;

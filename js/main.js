@@ -9,6 +9,7 @@ import { CHAPTERS } from './story.js';
 import { setupBattle, runBattle, battle, centerOn } from './battle.js';
 import { saveUnit, makeUnit, levelUp } from './rules.js';
 import { talk, menu, notice } from './ui.js';
+import { storyRecap, peopleBook } from './codex.js';
 import { equipScreen } from './equip.js';
 import { drawDoll, DIRS, makeDoll } from './doll.js';
 
@@ -16,7 +17,7 @@ setupTouch();
 start();
 
 // ---------- the save ----------
-const SAVE = 'falconbanner-save-v2';
+const SAVE = 'falconbanner-save-v3';
 const load = () => { try { return JSON.parse(localStorage.getItem(SAVE)); } catch (e) { return null; } };
 // the lobby's cloud saves (Pixel Playground, /save.js): pulled once at the start, pushed after every save
 let cloud = null;
@@ -24,7 +25,30 @@ try { cloud = await import('/save.js'); await Promise.race([cloud.pull('falcon-b
 const store = (s) => { try { localStorage.setItem(SAVE, JSON.stringify(s)); if (cloud) cloud.touch('falcon-banner', SAVE); } catch (e) { /* private mode */ } };
 const fresh = () => ({ ch: 0, party: [], supply: [] });
 // people who join: kept in the order they came, Kael always first
-function join(state, id) { if (!state.party.some((p) => p.id === id)) state.party.push({ id, saved: null }); }
+// (someone who joins late comes at about the party's level, so nobody joins far behind)
+function join(state, id) {
+  if (state.party.some((p) => p.id === id)) return;
+  const lvs = state.party.filter((p) => p.saved).map((p) => p.saved.lv), avg = lvs.length ? Math.round(lvs.reduce((a, b) => a + b, 0) / lvs.length) : 0;
+  const u = makeUnit(id, 'player', 0, 0);
+  while (u.lv < avg - 1) levelUp(u, () => 0.5);
+  state.party.push({ id, saved: lvs.length ? saveUnit(u) : null });
+}
+// who goes into a battle with more friends than places: Kael always, the rest picked (the latest picks kept)
+async function chooseDeploy(state, ch) {
+  const max = ch.slots.length, pick = new Set(state.deploy && state.deploy.length ? state.deploy : state.party.slice(0, max).map((p) => p.id));
+  pick.add('kael');
+  for (;;) {
+    const opts = state.party.map((p) => ({ label: (pick.has(p.id) ? '◆ ' : '　 ') + PEOPLE[p.id].name, right: 'Lv ' + (p.saved ? p.saved.lv : PEOPLE[p.id].lv), color: pick.has(p.id) ? '#ffffff' : '#9098b0' }));
+    opts.push({ label: '　 決定', color: '#ffe8a8' });
+    const i = await menu(opts, W / 2 - 90, 10, { w: 180, title: '選擇出擊（' + pick.size + ' / ' + max + '）', cancel: true });
+    if (i < 0 || i === state.party.length) break;
+    const id = state.party[i].id;
+    if (id === 'kael') { sfx('buzz'); continue; }
+    if (pick.has(id)) pick.delete(id); else if (pick.size < max) pick.add(id); else sfx('buzz');
+  }
+  state.deploy = [...pick];
+}
+const deployed = (state) => (state.deploy && state.deploy.length ? [...state.party.filter((p) => state.deploy.includes(p.id)), ...state.party.filter((p) => !state.deploy.includes(p.id))] : state.party);
 
 async function fade(out, sec = 0.5) {
   let k = 0;
@@ -50,12 +74,19 @@ async function title() {
   });
   await frame();
   const saved = load();
-  const opts = [{ label: '新遊戲' }];
-  if (saved && saved.ch < CHAPTERS.length) opts.push({ label: '繼續　' + CHAPTERS[saved.ch].title.split('　')[0] });
-  const i = await menu(opts, W / 2 - 70, 204, { w: 140, cancel: false, start: opts.length - 1 });
+  const opts = [{ label: '新遊戲', id: 'new' }];
+  if (saved && saved.ch < CHAPTERS.length) opts.push({ label: '繼續　' + CHAPTERS[saved.ch].title.split('　')[0], id: 'go' });
+  if (saved && saved.ch > 0) opts.push({ label: '劇情回顧', id: 'story' }, { label: '人物介紹', id: 'people' });
+  let i;
+  for (;;) {
+    i = await menu(opts, W / 2 - 70, 196, { w: 140, cancel: false, start: saved && saved.ch < CHAPTERS.length ? 1 : 0 });
+    if (opts[i].id === 'story') { await storyRecap(saved.ch); continue; }
+    if (opts[i].id === 'people') { await peopleBook(peopleOf(saved)); continue; }
+    break;
+  }
   const black = await fade(true);
   off();
-  return { state: i === 1 ? saved : fresh(), black };
+  return { state: opts[i].id === 'go' ? saved : fresh(), black };
 }
 
 // ---------- a chapter ----------
@@ -64,7 +95,8 @@ async function chapter(state) {
   for (const id of ch.join || []) join(state, id);
   // a copy of the wagon, so a lost battle leaves the saved one as it was
   const supply = [...state.supply, ...ch.supply].map((it) => (typeof it === 'string' ? { id: it, uses: ITEMS[it].uses } : { ...it }));
-  const B = setupBattle(ch, state.party, supply);
+  let B = setupBattle(ch, deployed(state), supply);
+  B.lore = state;
   window.B = B;
   if (SKIP) return fightIt(state, ch, B);
   playMusic(ch.music[0]);
@@ -77,13 +109,25 @@ async function chapter(state) {
   await talk(ch.opening, B.units);
   // preparations: the paper doll
   for (;;) {
-    const i = await menu([{ label: '開始戰鬥' }, { label: '整理裝備' }, { label: '作戰目標' }], W / 2 - 60, 110, { w: 120, title: '出擊準備', cancel: false });
-    if (i === 0) break;
-    if (i === 1) await equipScreen(B.units.filter((u) => u.side === 'player'), B, 0);
-    if (i === 2) await notice([ch.title, '目標：' + ch.goal, '敗北條件：凱爾陣亡', '同伴倒下時會撤退，下一章歸隊。']);
+    const many = state.party.length > ch.slots.length;
+    const opts = [{ label: '開始戰鬥', id: 'go' }, ...(many ? [{ label: '選擇出擊', id: 'deploy' }] : []), { label: '整理裝備', id: 'gear' }, { label: '劇情回顧', id: 'story' }, { label: '人物介紹', id: 'people' }, { label: '作戰目標', id: 'goal' }];
+    const i = await menu(opts, W / 2 - 60, 80, { w: 120, title: '出擊準備', cancel: false }), id = opts[i].id;
+    if (id === 'go') break;
+    if (id === 'deploy') {
+      // the gear changed so far is kept, then the field is set again with the new picks
+      for (const u of B.units.filter((v) => v.side === 'player')) { const p = state.party.find((q) => q.id === u.id); if (p) p.saved = saveUnit(u); }
+      await chooseDeploy(state, ch);
+      B = setupBattle(ch, deployed(state), supply); B.lore = state; window.B = B;
+      const k2 = B.units.find((u) => u.id === 'kael'); centerOn(k2.x, k2.y, true);
+    }
+    if (id === 'gear') await equipScreen(B.units.filter((u) => u.side === 'player'), B, 0);
+    if (id === 'story') await storyRecap(state.ch);
+    if (id === 'people') await peopleBook(peopleOf(state));
+    if (id === 'goal') await notice([ch.title, '目標：' + ch.goal, '敗北條件：凱爾陣亡', '同伴倒下時會撤退，下一章歸隊。']);
   }
   return fightIt(state, ch, B);
 }
+const peopleOf = (state) => state.party.map((p) => ({ id: p.id, lv: p.saved ? p.saved.lv : PEOPLE[p.id].lv }));
 async function fightIt(state, ch, B) {
   const result = await runBattle();
   stopMusic(0.4);

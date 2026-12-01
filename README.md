@@ -1,6 +1,6 @@
 # 隼旗戰記 Falcon Banner
 
-An original tactics RPG in Chinese, in the spirit of the classic grid strategy games: chapter 1, 「邊境的烽火」.
+An original tactics RPG in Chinese, in the spirit of the classic grid strategy games: forty-five chapters in five parts.
 
 Kael, a young man raised in the border village of Frostbrook, leads its few fighters against the Black Fang bandits,
 and learns why they came looking for him.
@@ -12,7 +12,12 @@ and learns why they came looking for him.
   the weapon in hand; arrows and fireballs fly across the squares.
 - **Classic rules.** Move and attack ranges, the weapon triangle (sword > axe > lance > sword), hit, crit and double
   attacks, a battle forecast, counterattacks, experience and level-ups, forest and fort bonuses.
-- **Chapter 1:** five heroes (one to win over by talking), villages to visit, reinforcements and a bandit chief.
+- **Seven races, forty-five chapters.** Gods, immortals, humans, yokai, dragons, the dead and demons; nineteen heroes
+  to recruit, each with gifts (flight, blink, passing through foes, drain, charm, blessing, dragon's blood). Nine
+  chapters are drawn by hand, the other thirty-six are built by `js/mapgen.js` from a kind of place and a seed.
+- **Heights and a turning view.** The higher side hits harder and bows reach further; Q / E turn the view.
+- **Goals:** defeat the leader, take the throne, escape, rout, or hold out for a number of turns.
+- **The story so far and who everyone is** can be read from the title, the preparations and the map menu.
 
 Controls: arrows move, Z/Enter confirm, X back, C a soldier's details, M music.
 

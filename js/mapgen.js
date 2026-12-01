@@ -2,7 +2,7 @@
 // heights, where the party starts, where the goal is, and where each foe stands. Every map is checked so that the
 // party can walk to its goal and every foe can walk to the party (else the next seed is tried).
 //   kinds: field, river, fortress, mountain, canyon, cave, islands, city, graveyard
-import { TERRAIN, CLASSES } from './data.js';
+import { TERRAIN, CLASSES, PEOPLE } from './data.js';
 
 const MW = 20, MH = 14;
 function rng(seed) { let s = (seed * 2654435761) >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
@@ -170,7 +170,7 @@ export function makeMap(spec) {
     const enemies = [];
     let ok = true;
     for (const [cls, count, lv, ai] of spec.foes) {
-      const fly = (CLASSES[cls].skills || []).includes('fly');
+      const C = CLASSES[cls] || CLASSES[PEOPLE[cls].cls], fly = (C.skills || []).includes('fly') || ((PEOPLE[cls] || {}).skills || []).includes('fly');
       const spots = [];
       for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
         const k = x + ',' + y, t = TERRAIN[g[y][x]];
