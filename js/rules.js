@@ -1,26 +1,46 @@
 // The rules of a fight: what a soldier can do with what they carry, where they can go, and how blows land.
-import { CLASSES, ITEMS, BEATS, TERRAIN, PEOPLE, generic } from './data.js';
+import { CLASSES, ITEMS, BEATS, TERRAIN, PEOPLE, GENERICS } from './data.js';
 import { makeDoll } from './doll.js';
 
 let uid = 0;
-// a soldier from a person's sheet (PEOPLE) or a plain one (generic)
-export function makeUnit(who, side, x, y, lv, ai) {
+// a plain soldier of a class at a level: stats grown from the class's base by its growth rates
+export function generic(cls, lv, k = 0) {
+  const G = GENERICS[cls], gr = CLASSES[cls].grow;
+  const stats = G.stats.map((v, i) => v + Math.floor(((lv - 1) * gr[i] + (k * 37 % 50)) / 100));
+  const items = G.alt && k % 2 ? G.alt.slice() : G.items.slice();
+  return { name: CLASSES[cls].name, race: G.race, cls, lv, body: G.body || 'm', stats, base: G.looks[k % G.looks.length], items, gear: G.gear(k), ghost: G.ghost };
+}
+// a soldier from a person's sheet (PEOPLE) or a plain one (GENERICS); saved: their state from an earlier chapter
+export function makeUnit(who, side, x, y, lv, ai, saved = null) {
   const P = PEOPLE[who] || generic(who, lv, uid);
   const u = {
-    uid: ++uid, id: PEOPLE[who] ? who : null, name: P.name, cls: P.cls, lv: P.lv || lv, exp: 0, body: P.body, side, x, y, ai: ai || null,
+    uid: ++uid, id: PEOPLE[who] ? who : null, name: P.name, race: P.race, cls: P.cls, lv: P.lv || lv, exp: 0, body: P.body, side, x, y, ai: ai || null,
     stats: P.stats.slice(), base: P.base, items: P.items.map((id) => ({ id, uses: ITEMS[id].uses })), gear: { ...P.gear }, boss: !!P.boss,
-    dir: side === 'player' ? 3 : 1, acted: false, moved: false,
+    skills: (P.skills || []).slice(), ghost: !!P.ghost, dir: side === 'player' ? 3 : 1, acted: false,
   };
+  // a named foe met later stronger than their sheet: grown to the chapter's level
+  if (PEOPLE[who] && side === 'enemy' && lv && lv > P.lv) for (let l = P.lv; l < lv; l++) levelUp(u, () => 0.5);
+  if (saved) Object.assign(u, { lv: saved.lv, exp: saved.exp, stats: saved.stats.slice(), items: saved.items.map((i) => ({ ...i })), gear: { ...saved.gear }, skills: saved.skills.slice() });
   u.hp = u.stats[0];
   return u;
 }
+// what is kept of a soldier between chapters
+export const saveUnit = (u) => ({ id: u.id, lv: u.lv, exp: u.exp, stats: u.stats.slice(), items: u.items.map((i) => ({ ...i })), gear: { ...u.gear }, skills: u.skills.slice() });
+
+// ---------- abilities ----------
+export const has = (u, s) => u.skills.includes(s) || (CLASSES[u.cls].skills || []).includes(s);
+export const skillsOf = (u) => [...new Set([...(CLASSES[u.cls].skills || []), ...u.skills])];
+const flies = (u) => has(u, 'fly') || has(u, 'blink');
 
 // ---------- what they carry ----------
-export const canWield = (u, id) => { const it = ITEMS[id]; return it && it.kind === 'weapon' && CLASSES[u.cls].weapons.includes(it.type); };
+export function canWield(u, id) {
+  const it = ITEMS[id];
+  return !!it && it.kind === 'weapon' && CLASSES[u.cls].weapons.includes(it.type) && (!it.only || it.only === u.id);
+}
 // the weapon in hand: the first one in the bag they can use
 export const weaponOf = (u) => { const it = u.items.find((i) => canWield(u, i.id)); return it ? ITEMS[it.id] : null; };
-export const weaponSlot = (u) => u.items.findIndex((i) => canWield(u, i.id));
 export function equipWeapon(u, i) { const [it] = u.items.splice(i, 1); u.items.unshift(it); refreshLook(u); }
+export const staffOf = (u) => (CLASSES[u.cls].weapons.includes('staff') ? u.items.find((i) => ITEMS[i.id].kind === 'staff') : null);
 
 // ---------- the look: base pieces, then armour, helmet, cape and the weapon in hand ----------
 export function lookOf(u) {
@@ -35,6 +55,7 @@ export function lookOf(u) {
 }
 export function refreshLook(u) {
   const anims = [...new Set(u.items.filter((i) => canWield(u, i.id)).map((i) => ITEMS[i.id].anim))];
+  if (staffOf(u)) anims.push('spellcast');
   u.doll = makeDoll(lookOf(u), anims);
 }
 
@@ -48,28 +69,43 @@ export function stat(u, i) {
     for (const [k, si] of Object.entries(GEAR_STAT)) if (g[k] && si === i) v += g[k];
     if (i === 4 && g.spd) v -= g.spd;
   }
+  // the dragon's soul wakes when they are hurt
+  if (has(u, 'dragonsoul') && u.hp * 2 <= u.stats[0] && (i === 1 || i === 6)) v += 4;
   return Math.max(0, v);
 }
 export const mov = (u) => CLASSES[u.cls].mov;
 export const maxHp = (u) => u.stats[0];
 const gearAvo = (u) => ['armor', 'helm', 'acc'].reduce((s, k) => s + ((u.gear[k] && ITEMS[u.gear[k]].avo) || 0), 0);
 
-// ---------- the map ----------
+// ---------- the map: ground and height ----------
 export const tileAt = (map, x, y) => (y >= 0 && y < map.length && x >= 0 && x < map[0].length ? map[y][x] : '#');
 export const terrain = (map, x, y) => TERRAIN[tileAt(map, x, y)] || TERRAIN['.'];
+let HM = null;
+export const setHeights = (hm) => { HM = hm; };
+export const height = (x, y) => (HM && HM[y] && HM[y][x] ? +HM[y][x] : 0);
 const key = (x, y) => x + ',' + y;
 export const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+// what a step from one square to the next costs this soldier (Infinity: cannot)
+export function stepCost(u, map, x0, y0, x1, y1) {
+  const t = terrain(map, x1, y1);
+  if (flies(u)) return t.cost === Infinity && !t.fly ? Infinity : 1;
+  if (t.cost === Infinity) return Infinity;
+  const up = height(x1, y1) - height(x0, y0);
+  if (Math.abs(up) >= 2) return Infinity;
+  return t.cost + (up > 0 ? 1 : 0);
+}
 
-// where a soldier can walk this turn: { 'x,y': { cost, from } }; friends can be walked through, foes cannot
+// where a soldier can walk this turn: { 'x,y': { cost, from } }; friends can be walked through, foes only by some
 export function reach(u, units, map, moveLeft = mov(u)) {
+  const through = has(u, 'pass') || has(u, 'blink');
   const foes = new Set(units.filter((o) => !o.dead && foeOf(u, o)).map((o) => key(o.x, o.y)));
   const out = new Map([[key(u.x, u.y), { cost: 0, from: null, x: u.x, y: u.y }]]), q = [[u.x, u.y, 0]];
   while (q.length) {
     q.sort((a, b) => a[2] - b[2]);
     const [x, y, c] = q.shift();
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx, ny = y + dy, k = key(nx, ny), nc = c + terrain(map, nx, ny).cost;
-      if (nc > moveLeft || foes.has(k)) continue;
+      const nx = x + dx, ny = y + dy, k = key(nx, ny), nc = c + stepCost(u, map, x, y, nx, ny);
+      if (nc > moveLeft || (foes.has(k) && !through)) continue;
       const o = out.get(k);
       if (!o || o.cost > nc) { out.set(k, { cost: nc, from: key(x, y), x: nx, y: ny }); q.push([nx, ny, nc]); }
     }
@@ -84,16 +120,20 @@ export function pathTo(R, x, y) {
   return p;
 }
 export const foeOf = (a, b) => (a.side === 'enemy') !== (b.side === 'enemy');
-// squares a weapon reaches from a spot
-export function inRange(w, from, to) { const d = dist(from, to); return !!w && d >= w.rng[0] && d <= w.rng[1]; }
+// how far a weapon reaches from a spot: a bow shot from two levels up flies one square further
+export const maxRange = (w, from) => w.rng[1] + (w.type === 'bow' && from && height(from.x, from.y) >= 2 ? 1 : 0);
+export function inRange(w, from, to) { const d = dist(from, to); return !!w && d >= w.rng[0] && d <= maxRange(w, from); }
 // every square they could hit this turn, from anywhere they can walk to
 export function threat(u, units, map) {
   const R = reach(u, units, map), hits = new Set(), weapons = u.items.filter((i) => canWield(u, i.id)).map((i) => ITEMS[i.id]);
   for (const n of R.values()) {
     if (n.taken) continue;
-    for (const w of weapons) for (let dy = -w.rng[1]; dy <= w.rng[1]; dy++) for (let dx = -w.rng[1]; dx <= w.rng[1]; dx++) {
-      const d = Math.abs(dx) + Math.abs(dy);
-      if (d >= w.rng[0] && d <= w.rng[1]) hits.add(key(n.x + dx, n.y + dy));
+    for (const w of weapons) {
+      const r1 = maxRange(w, n);
+      for (let dy = -r1; dy <= r1; dy++) for (let dx = -r1; dx <= r1; dx++) {
+        const d = Math.abs(dx) + Math.abs(dy);
+        if (d >= w.rng[0] && d <= r1) hits.add(key(n.x + dx, n.y + dy));
+      }
     }
   }
   return { R, hits };
@@ -102,40 +142,54 @@ export function threat(u, units, map) {
 // ---------- blows ----------
 const triangle = (wa, wd) => (!wa || !wd ? 0 : BEATS[wa.type] === wd.type ? 1 : BEATS[wd.type] === wa.type ? -1 : 0);
 const attackSpeed = (u, w) => stat(u, 4) - Math.max(0, (w ? w.wt : 0) - stat(u, 1));
+const effective = (w, d) => !!w.eff && (w.eff.includes(d.race) || (w.eff.includes('fly') && has(d, 'fly')));
+// friends standing next to a soldier who lend them something (神佑: avoid), foes who take something (威壓: hit)
+function around(u, units, skill, friend) { return (units || []).some((o) => !o.dead && o !== u && dist(o, u) === 1 && has(o, skill) && (friend ? !foeOf(o, u) : foeOf(o, u))); }
 // what one side would do to the other: damage, hit, crit, whether it strikes twice, whether it can strike at all
-export function sideOf(a, d, map, wa = weaponOf(a), wd = weaponOf(d), from = a, at = d) {
+export function sideOf(a, d, map, wa = weaponOf(a), wd = weaponOf(d), from = a, at = d, units = null) {
   if (!wa || !inRange(wa, from, at)) return null;
-  const tri = triangle(wa, wd), magic = wa.type === 'magic', T = terrain(map, at.x, at.y);
-  const power = (magic ? stat(a, 2) : stat(a, 1)) + wa.mt + tri;
-  const guard = (magic ? stat(d, 7) : stat(d, 6)) + T.def;
-  const hit = wa.hit + stat(a, 3) * 2 + Math.floor(stat(a, 5) / 2) + tri * 15;
-  const avo = attackSpeed(d, wd) * 2 + stat(d, 5) + T.avo + gearAvo(d);
+  const tri = triangle(wa, wd), magic = wa.type === 'magic' || wa.type === 'breath', T = terrain(map, at.x, at.y);
+  // the higher side fights better: a level up is +1 might and +10 hit (two levels: +2 and +20); the lower, the reverse
+  const up = Math.max(-2, Math.min(2, height(from.x, from.y) - height(at.x, at.y)));
+  const eff = effective(wa, d);
+  const power = (wa.type === 'magic' ? stat(a, 2) : stat(a, 1)) + wa.mt * (eff ? 2 : 1) + tri + up;
+  const guard = (magic ? stat(d, 7) : stat(d, 6)) + (has(d, 'fly') ? 0 : T.def);
+  const hit = wa.hit + stat(a, 3) * 2 + Math.floor(stat(a, 5) / 2) + tri * 15 + up * 10 - (around(a, units, 'terror', false) ? 15 : 0);
+  const avo = attackSpeed(d, wd) * 2 + stat(d, 5) + (has(d, 'fly') ? 0 : T.avo) + gearAvo(d) + (around(d, units, 'aura', true) ? 15 : 0);
   return {
     dmg: Math.max(0, power - guard), hit: Math.max(0, Math.min(100, hit - avo)),
     crit: Math.max(0, Math.min(100, (wa.crit || 0) + Math.floor(stat(a, 3) / 2) - stat(d, 5))),
-    twice: attackSpeed(a, wa) >= attackSpeed(d, wd) + 4, tri,
+    twice: attackSpeed(a, wa) >= attackSpeed(d, wd) + 4, tri, eff, up,
   };
 }
-export function forecast(a, d, map, from) {
-  const A = sideOf(a, d, map, weaponOf(a), weaponOf(d), from, d), D = sideOf(d, a, map, weaponOf(d), weaponOf(a), d, from);
+export function forecast(a, d, map, from, units = null) {
+  // a soldier who cannot move (stunned) cannot strike back either
+  const A = sideOf(a, d, map, weaponOf(a), weaponOf(d), from, d, units), D = d.stun ? null : sideOf(d, a, map, weaponOf(d), weaponOf(a), d, from, units);
   return { A, D };
 }
-// the whole exchange, decided now: [{ who: 'a'|'d', hit, crit, dmg }] until someone falls
+// the whole exchange, decided now: [{ who: 'a'|'d', hit, crit, dmg, left, heal, stun }] until someone falls
 // (the hit roll is the average of two, as in the classic games: good odds land more than they say, poor ones less)
-export function resolve(a, d, map, from, rnd = Math.random) {
-  const { A, D } = forecast(a, d, map, from), seq = [], hp = { a: a.hp, d: d.hp };
+export function resolve(a, d, map, from, units = null, rnd = Math.random) {
+  const { A, D } = forecast(a, d, map, from, units), seq = [], hp = { a: a.hp, d: d.hp };
+  const max = { a: maxHp(a), d: maxHp(d) }, who = { a, d };
   const order = [['a', A], ['d', D]];
   if (A && A.twice) order.push(['a', A]);
   if (D && D.twice) order.push(['d', D]);
-  for (const [who, s] of order) {
+  for (const [w, s] of order) {
     if (!s || hp.a <= 0 || hp.d <= 0) continue;
-    const hit = (rnd() * 100 + rnd() * 100) / 2 < s.hit, crit = hit && rnd() * 100 < s.crit, dmg = hit ? s.dmg * (crit ? 3 : 1) : 0;
-    const tgt = who === 'a' ? 'd' : 'a';
+    const hit = (rnd() * 100 + rnd() * 100) / 2 < s.hit, crit = hit && rnd() * 100 < s.crit, dmg = hit ? Math.min(hp[w === 'a' ? 'd' : 'a'], s.dmg * (crit ? 3 : 1)) : 0;
+    const tgt = w === 'a' ? 'd' : 'a';
     hp[tgt] = Math.max(0, hp[tgt] - dmg);
-    seq.push({ who, hit, crit, dmg, left: hp[tgt] });
+    // 吸魂: half of the harm done comes back as life; 魅惑: a hit may leave the foe unable to act
+    const heal = has(who[w], 'drain') && dmg ? Math.min(max[w] - hp[w], Math.ceil(dmg / 2)) : 0;
+    hp[w] += heal;
+    const stun = hit && hp[tgt] > 0 && has(who[w], 'charm') && rnd() < 0.3;
+    seq.push({ who: w, hit, crit, dmg, left: hp[tgt], heal, self: hp[w], stun });
   }
   return seq;
 }
+// a staff's healing
+export const healAmount = (u) => (ITEMS[(staffOf(u) || {}).id] || { heal: 0 }).heal + stat(u, 2);
 
 // ---------- growing ----------
 export function expFor(u, foe, dealt, killed) {
@@ -150,6 +204,6 @@ export function levelUp(u, rnd = Math.random) {
   const G = CLASSES[u.cls].grow, up = G.map((g) => (rnd() * 100 < g ? 1 : 0));
   if (!up.some((v) => v)) up[1 + Math.floor(rnd() * 7)] = 1;
   u.lv++; up.forEach((v, i) => { u.stats[i] += v; });
-  u.hp += up[0];
+  u.hp = (u.hp || 0) + up[0];
   return up;
 }

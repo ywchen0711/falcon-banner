@@ -4,9 +4,9 @@ import { ctx, W, H, text, textW, windowBox, bar, HAND } from './gfx.js';
 import { input } from './input.js';
 import { frame, clock, pushLayer } from './core.js';
 import { sfx } from './audio.js';
-import { ITEMS, CLASSES, STAT_NAMES } from './data.js';
+import { ITEMS, CLASSES, STAT_NAMES, RACES, SKILLS } from './data.js';
 import { makeDoll, drawDoll, DIRS, FRAMES, portrait } from './doll.js';
-import { lookOf, refreshLook, weaponOf, canWield, stat, maxHp, equipWeapon } from './rules.js';
+import { lookOf, refreshLook, weaponOf, canWield, stat, maxHp, equipWeapon, skillsOf } from './rules.js';
 import { wrap } from './ui.js';
 
 const SLOTS = [['weapon', '武器'], ['armor', '防具'], ['helm', '頭部'], ['acc', '飾品']];
@@ -166,21 +166,28 @@ export async function statusScreen(u) {
   const off = pushLayer(() => {
     ctx.fillStyle = 'rgba(4,6,14,0.9)'; ctx.fillRect(0, 0, W, H);
     windowBox(8, 8, 150, 210); drawPreview(u.doll, 14, 14, 138, 170, null);
-    text(u.name, 83, 190, u.side === 'enemy' ? '#ffa0a0' : '#c8dcff', { align: 'center' });
-    text(CLASSES[u.cls].name + '　Lv ' + u.lv, 83, 204, '#e0e0e0', { align: 'center' });
+    const R = RACES[u.race] || RACES.human;
+    text(u.name, 83, 186, u.side === 'enemy' ? '#ffa0a0' : '#c8dcff', { align: 'center' });
+    text(R.name + '・' + CLASSES[u.cls].name + '　Lv ' + u.lv, 83, 202, R.col, { align: 'center' });
     windowBox(162, 8, W - 170, 210);
     text('HP', 176, 16, '#ffe8a8'); text(u.hp + ' / ' + maxHp(u), 280, 16, '#fff', { align: 'right' }); bar(290, 20, 160, u.hp, maxHp(u));
     text('經驗', 176, 34, '#ffe8a8'); text(String(u.exp), 280, 34, '#fff', { align: 'right' }); bar(290, 38, 160, u.exp, 100, '#ffd040');
     STAT_NAMES.slice(1).forEach((n, i) => {
       const cx = 176 + (i % 2) * 150, cy = 56 + Math.floor(i / 2) * 18, v = stat(u, i + 1);
-      text(n, cx, cy, '#c0c8e0'); text(String(v), cx + 74, cy, '#fff', { align: 'right' }); bar(cx + 80, cy + 4, 50, v, 20, '#7ab0ff');
+      text(n, cx, cy, '#c0c8e0'); text(String(v), cx + 74, cy, '#fff', { align: 'right' }); bar(cx + 80, cy + 4, 50, v, 30, '#7ab0ff');
     });
     text('移動', 176, 128, '#c0c8e0'); text(String(CLASSES[u.cls].mov), 250, 128, '#fff', { align: 'right' });
-    power(u).slice(0, 4).forEach(([n, v], i) => { text(n, 176 + i * 70, 150, '#ffe8a8'); text(String(v), 176 + i * 70 + 56, 150, '#fff', { align: 'right' }); });
-    text('裝備：' + ['armor', 'helm', 'acc'].map((k) => (u.gear[k] ? ITEMS[u.gear[k]].name : '')).filter(Boolean).join('、'), 176, 172, '#c0c8e0');
+    power(u).slice(0, 4).forEach(([n, v], i) => { text(n, 176 + i * 70, 148, '#ffe8a8'); text(String(v), 176 + i * 70 + 56, 148, '#fff', { align: 'right' }); });
+    // the special abilities, each with what it does
+    const sk = skillsOf(u);
+    text('特殊能力', 176, 168, '#ffe8a8');
+    if (!sk.length) text('－', 250, 168, '#707080');
+    sk.slice(0, 2).forEach((k, i) => { text(SKILLS[k].name, 250, 168 + i * 16, '#ffd070'); text(SKILLS[k].desc.slice(0, 19), 290, 168 + i * 16, '#c0c8e0'); });
+    if (sk.length > 2) text(sk.slice(2).map((k) => SKILLS[k].name).join('・'), 250, 200, '#ffd070');
     windowBox(8, 222, W - 16, H - 230);
     text('物品', 20, 230, '#ffe8a8');
     u.items.forEach((it, i) => { const I = ITEMS[it.id]; text(I.name + (it.uses != null ? ' ×' + it.uses : ''), 20 + (i % 3) * 150, 248 + Math.floor(i / 3) * 18, '#fff'); });
+    text('裝備：' + ['armor', 'helm', 'acc'].map((k) => (u.gear[k] ? ITEMS[u.gear[k]].name : '')).filter(Boolean).join('、'), 20, 284, '#c0c8e0');
     text('Ａ／Ｂ：返回', W - 20, H - 22, '#808898', { align: 'right' });
   });
   await frame();

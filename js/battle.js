@@ -1,53 +1,87 @@
-// A battle on the map: the ground, the soldiers, the cursor and the turns. Fights happen right where the soldiers
-// stand: the attacker turns to the foe and swings, shoots or casts with the LPC animation of the weapon in hand.
-import { ctx, W, H, T, text, textW, windowBox, bar, canvas, HAND_D } from './gfx.js';
+// A battle on the map: the ground (with its heights), the soldiers, the cursor and the turns. Fights happen right
+// where the soldiers stand: the attacker turns to the foe and swings, thrusts, shoots or casts with the LPC
+// animation of the weapon in hand, and spells fly across the squares.
+import { ctx, W, H, T, text, windowBox, bar, canvas } from './gfx.js';
 import { input } from './input.js';
 import { frame, wait, clock, view, pushLayer } from './core.js';
 import { sfx, playMusic } from './audio.js';
-import { renderGround, prop, house } from './tiles.js';
+import { renderGround, house } from './tiles.js';
 import { atlas } from './assets.js';
-import { TERRAIN, ITEMS, CLASSES, STAT_NAMES } from './data.js';
-import { makeUnit, refreshLook, weaponOf, reach, pathTo, threat, terrain, tileAt, dist, inRange, forecast, resolve, foeOf, stat, maxHp, mov, expFor, levelUp, canWield, equipWeapon } from './rules.js';
+import { ITEMS, CLASSES, STAT_NAMES } from './data.js';
+import { makeUnit, refreshLook, weaponOf, reach, pathTo, threat, terrain, dist, inRange, forecast, resolve, foeOf, stat, maxHp, expFor, levelUp, canWield, equipWeapon, has, height, setHeights, staffOf, healAmount } from './rules.js';
 import { drawDoll, DIRS, FRAMES, portrait } from './doll.js';
-import { talk, menu, banner, notice, faceOf } from './ui.js';
+import { talk, menu, banner, notice } from './ui.js';
 import { equipScreen, statusScreen } from './equip.js';
 
-const VW = Math.floor(W / T), VH = Math.floor(H / T);
+const VW = Math.floor(W / T), VH = Math.floor(H / T), E = 10;   // E: pixels a level of height lifts the ground
 const key = (x, y) => x + ',' + y;
 let B = null;
 
 // ---------- setting up ----------
-export function setupBattle(ch) {
+// party: the soldiers who go in ({ id, saved } in the order they are deployed); supply: the wagon's things
+export function setupBattle(ch, party, supply) {
   const map = ch.map, MW = map[0].length, MH = map.length;
   for (const r of map) if (r.length !== MW) throw new Error('ragged map row ' + r);
-  B = { ch, map, MW, MH, units: [], turn: 1, phase: 'player', cam: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, move: null, atk: null, path: null, fx: [], pops: [], visited: new Set(), shake: 0, flash: 0, supply: ch.supply.map((id) => ({ id, uses: ITEMS[id].uses })), over: false };
-  for (const [id, x, y] of ch.players) B.units.push(makeUnit(id, 'player', x, y));
+  setHeights(ch.hm);
+  B = { ch, map, MW, MH, units: [], turn: 1, phase: 'player', cam: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, move: null, atk: null, path: null, fx: [], pops: [], visited: new Set(), shake: 0, flash: 0, supply, over: false, gone: [] };
+  party.slice(0, ch.slots.length).forEach((p, i) => B.units.push(makeUnit(p.id, 'player', ch.slots[i][0], ch.slots[i][1], null, null, p.saved)));
   for (const [id, x, y, lv, ai] of ch.enemies) B.units.push(makeUnit(id, 'enemy', x, y, lv, ai));
   for (const u of B.units) { refreshLook(u); u.px = u.x; u.py = u.y; }
   B.ground = drawGround(ch);
-  const k = B.units.find((u) => u.id === 'kael');
+  const k = B.units.find((u) => u.id === 'kael') || { x: MW >> 1, y: MH >> 1 };
   B.cur = { x: k.x, y: k.y }; centerOn(k.x, k.y, true);
   view.scene = drawBattle;
   return B;
 }
 export const battle = () => B;
 
+// the colour over a chapter's ground (night in the fox forest, mist on the river of the dead...)
+const TINTS = {
+  night: (r, g, b) => [r * 0.55, g * 0.62, b * 0.85 + 18],
+  mist: (r, g, b) => { const l = r * 0.3 + g * 0.55 + b * 0.15; return [l * 0.55 + r * 0.25, l * 0.6 + g * 0.25, l * 0.75 + b * 0.3 + 10]; },
+  dusk: (r, g, b) => [r * 1.08 + 8, g * 0.88, b * 0.7],
+  sky: (r, g, b) => [r * 0.95 + 16, g * 0.97 + 18, b + 26],
+  abyss: (r, g, b) => [r * 0.85 + 14, g * 0.55, b * 0.8 + 10],
+  // snow lies on the green; everything else only cools a little
+  snow: (r, g, b) => { const l = r * 0.3 + g * 0.55 + b * 0.15; if (g > r + 8 && g > b) return [l * 0.4 + 150, l * 0.4 + 156, l * 0.35 + 175]; return [r * 0.9 + 6, g * 0.92 + 8, b * 0.98 + 16]; },
+};
+function tint(c, kind) {
+  const f = TINTS[kind]; if (!f) return;
+  const d = c.x.getImageData(0, 0, c.width, c.height), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { if (!p[i + 3]) continue; const [r, g, b] = f(p[i], p[i + 1], p[i + 2]); p[i] = Math.min(255, r); p[i + 1] = Math.min(255, g); p[i + 2] = Math.min(255, b); }
+  c.x.putImageData(d, 0, 0);
+}
 function drawGround(ch) {
-  const legend = { '.': 'grass', H: 'grass', f: 'grass', ',': 'dirt', V: 'dirt', w: 'water', b: 'water', F: 'floor:stone', '#': 'wall:stone' };
-  const c = renderGround(ch.map, legend, ['dirt', 'water', 'floor:stone', 'wall:stone'], 'grass');
-  const g = c.x, A = atlas('terrain');
-  // forests: a thicket of bushes on each square, and a few saplings
-  for (let y = 0; y < ch.map.length; y++) for (let x = 0; x < ch.map[0].length; x++) {
-    if (ch.map[y][x] !== 'f') continue;
-    const v = (x * 7 + y * 13) % 4;
-    g.drawImage(A, (8 + v) * T, 17 * T, T, T, x * T, y * T, T, T);
+  const th = ch.theme, A = atlas('terrain'), MW = ch.map[0].length, MH = ch.map.length;
+  const sky = th.tint === 'sky';
+  const c = renderGround(ch.map, th.legend, th.order, sky ? null : th.base);
+  // the sky: clouds drifting under the floating islands (drawn under everything)
+  if (sky) {
+    const s = canvas(c.width, c.height), g = s.x, gr = g.createLinearGradient(0, 0, 0, c.height);
+    gr.addColorStop(0, '#7ab8f0'); gr.addColorStop(1, '#c8e4ff'); g.fillStyle = gr; g.fillRect(0, 0, c.width, c.height);
+    for (let i = 0; i < 40; i++) { const x = (i * 97) % c.width, y = (i * 53) % c.height; g.fillStyle = 'rgba(255,255,255,0.55)'; g.beginPath(); g.ellipse(x, y, 30 + (i % 5) * 8, 10 + (i % 3) * 4, 0, 0, 7); g.fill(); }
+    g.drawImage(c, 0, 0); c.x.clearRect(0, 0, c.width, c.height); c.x.drawImage(s, 0, 0);
   }
-  // the bridges: planks across the river, one row of the arched bridge per square
-  for (let y = 0; y < ch.map.length; y++) for (let x = 0; x < ch.map[0].length; x++) if (ch.map[y][x] === 'b') {
-    g.fillStyle = '#5a3a1e'; g.fillRect(x * T, y * T + 2, T, T - 4);
-    for (let i = 0; i < 4; i++) { g.fillStyle = i % 2 ? '#a0703a' : '#8a5e30'; g.fillRect(x * T + i * 8 + 1, y * T + 4, 6, T - 8); }
-    g.fillStyle = '#3a2412'; g.fillRect(x * T, y * T + 2, T, 2); g.fillRect(x * T, y * T + T - 4, T, 2);
+  const g = c.x;
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+    const ch0 = ch.map[y][x], v = (x * 7 + y * 13) % 4;
+    // forests: a thicket of bushes on each square
+    if (ch0 === 'f') g.drawImage(A, (8 + v) * T, 17 * T, T, T, x * T, y * T, T, T);
+    // the bridges: planks across the water
+    if (ch0 === 'b' && !sky && th.tint !== 'abyss') {
+      g.fillStyle = '#5a3a1e'; g.fillRect(x * T, y * T + 2, T, T - 4);
+      for (let i = 0; i < 4; i++) { g.fillStyle = i % 2 ? '#a0703a' : '#8a5e30'; g.fillRect(x * T + i * 8 + 1, y * T + 4, 6, T - 8); }
+      g.fillStyle = '#3a2412'; g.fillRect(x * T, y * T + 2, T, 2); g.fillRect(x * T, y * T + T - 4, T, 2);
+    }
+    if (ch0 === 'g') g.drawImage(atlas('misc'), v % 2 ? 704 : 736, 800, 32, 32, x * T, y * T, T, T);
+    if (ch0 === 'C') { g.drawImage(A, 672, 576, 32, 32, x * T, y * T, T, T); }
+    if (ch0 === 'T') {
+      // a throne or an altar: a gold seat on a red carpet
+      g.fillStyle = '#7a1820'; g.fillRect(x * T + 4, y * T, T - 8, T); g.fillStyle = '#c8a040'; g.fillRect(x * T + 8, y * T + 4, T - 16, T - 10);
+      g.fillStyle = '#f0d070'; g.fillRect(x * T + 10, y * T + 6, T - 20, 4); g.fillStyle = '#5a1018'; g.fillRect(x * T + 10, y * T + 14, T - 20, T - 22);
+    }
   }
+  tint(c, th.tint === 'sky' ? null : th.tint);
   return c;
 }
 
@@ -76,28 +110,49 @@ function stepCamera() {
 
 // ---------- drawing ----------
 const alive = () => B.units.filter((u) => !u.dead);
+const lift = (x, y) => height(Math.round(x), Math.round(y)) * E;
+// a soldier's height as drawn: between the squares while walking
+const liftOf = (u) => { const x0 = Math.floor(u.px), y0 = Math.floor(u.py), fx = u.px - x0, fy = u.py - y0; const a = height(x0, y0), b = height(x0 + (fx > 0 ? 1 : 0), y0 + (fy > 0 ? 1 : 0)); return (a + (b - a) * Math.max(fx, fy)) * E; };
+// the side of a raised square: rock darkening toward its foot
+function cliff(x, y, top, bottom) {
+  const h = bottom - top; if (h <= 0) return;
+  const A = atlas('terrain');
+  for (let yy = top; yy < bottom; yy += T) ctx.drawImage(A, 19 * T, 9 * T, T, Math.min(T, bottom - yy), x, yy, T, Math.min(T, bottom - yy));
+  const gr = ctx.createLinearGradient(0, top, 0, bottom); gr.addColorStop(0, 'rgba(255,240,210,0.12)'); gr.addColorStop(1, 'rgba(20,10,0,0.42)');
+  ctx.fillStyle = gr; ctx.fillRect(x, top, T, h);
+  ctx.fillStyle = 'rgba(30,20,10,0.6)'; ctx.fillRect(x, bottom - 1, T, 1);
+}
 function drawBattle() {
   stepCamera();
   const ox = -Math.round(B.cam.x) + (B.shake ? Math.round((Math.random() - 0.5) * B.shake) : 0), oy = -Math.round(B.cam.y);
   if (B.shake) B.shake = Math.max(0, B.shake - clock.dt * 40);
   ctx.save(); ctx.translate(ox, oy);
-  ctx.drawImage(B.ground, 0, 0);
-  // the squares in reach
   const pulse = 0.5 + Math.sin(clock.t * 4) * 0.12;
-  const paint = (set, col) => { if (!set) return; ctx.fillStyle = col; for (const k of set) { const [x, y] = k.split(',').map(Number); if (x < 0 || y < 0 || x >= B.MW || y >= B.MH) continue; ctx.fillRect(x * T + 1, y * T + 1, T - 2, T - 2); } };
-  paint(B.atk, `rgba(230,60,50,${0.38 * pulse + 0.1})`);
-  paint(B.move, `rgba(60,120,250,${0.4 * pulse + 0.12})`);
-  paint(B.mark, `rgba(255,230,90,${0.45 * pulse})`);
-  if (B.path && B.path.length > 1) {
-    ctx.strokeStyle = 'rgba(255,240,150,0.9)'; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath();
-    B.path.forEach(([x, y], i) => (i ? ctx.lineTo(x * T + 16, y * T + 16) : ctx.moveTo(x * T + 16, y * T + 16))); ctx.stroke();
+  const marks = [[B.atk, `rgba(230,60,50,${0.38 * pulse + 0.1})`], [B.move, `rgba(60,120,250,${0.4 * pulse + 0.12})`], [B.mark, `rgba(255,230,90,${0.45 * pulse})`], [B.heal, `rgba(80,230,120,${0.4 * pulse + 0.1})`]];
+  // what stands on each row, drawn after that row's ground, so a higher row in front hides what is behind it
+  const rows = Array.from({ length: B.MH }, () => []);
+  for (const h of B.ch.houses || []) rows[Math.min(B.MH - 1, h.y + 5)].push({ x: h.x, draw: () => ctx.drawImage(house(h.w), h.x * T, h.y * T - lift(h.x, h.y + 5)) });
+  for (const u of alive()) rows[Math.max(0, Math.min(B.MH - 1, Math.round(u.py)))].push({ x: u.px, draw: () => drawUnit(u) });
+  for (let y = 0; y < B.MH; y++) {
+    for (let x = 0; x < B.MW; x++) {
+      const h = height(x, y) * E, below = (y + 1 < B.MH ? height(x, y + 1) : 0) * E;
+      ctx.drawImage(B.ground, x * T, y * T, T, T, x * T, y * T - h, T, T);
+      if (h > below) cliff(x * T, (y + 1) * T - h, (y + 1) * T - h, (y + 1) * T - below);
+      // a ledge's edges: dark where it drops to the side, light along its top
+      if (h) {
+        if (x > 0 && height(x - 1, y) * E < h) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(x * T, y * T - h, 2, T); }
+        if (x + 1 < B.MW && height(x + 1, y) * E < h) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(x * T + T - 2, y * T - h, 2, T); }
+        if (y > 0 && height(x, y - 1) * E < h) { ctx.fillStyle = 'rgba(255,255,220,0.3)'; ctx.fillRect(x * T, y * T - h, T, 2); }
+      }
+      const k = key(x, y);
+      for (const [set, col] of marks) if (set && set.has(k)) { ctx.fillStyle = col; ctx.fillRect(x * T + 1, y * T + 1 - h, T - 2, T - 2); }
+    }
+    for (const t of rows[y].sort((a, b) => a.x - b.x)) t.draw();
   }
-  // houses and soldiers, top to bottom
-  const things = [];
-  for (const h of B.ch.houses) things.push({ y: h.y + 5.5, draw: () => ctx.drawImage(house(h.w), h.x * T, h.y * T) });
-  for (const u of alive()) things.push({ y: u.py, draw: () => drawUnit(u) });
-  things.sort((a, b) => a.y - b.y);
-  for (const t of things) t.draw();
+  if (B.path && B.path.length > 1) {
+    ctx.strokeStyle = 'rgba(255,240,150,0.9)'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath();
+    B.path.forEach(([x, y], i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, x * T + 16, y * T + 16 - lift(x, y))); ctx.stroke();
+  }
   for (const f of B.fx) f.draw();
   B.fx = B.fx.filter((f) => !f.done);
   for (const p of B.pops) {
@@ -107,30 +162,35 @@ function drawBattle() {
   B.pops = B.pops.filter((p) => p.t < 1.1);
   // the cursor
   if (B.showCur) {
-    const c = B.cur, b = Math.round(Math.sin(clock.t * 6) * 1.5);
+    const c = B.cur, b = Math.round(Math.sin(clock.t * 6) * 1.5), l = lift(c.x, c.y);
     ctx.strokeStyle = '#fff4b0'; ctx.lineWidth = 2;
     for (const [sx, sy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-      const x0 = c.x * T + (sx ? T - 1 + b : 1 - b), y0 = c.y * T + (sy ? T - 1 + b : 1 - b), dx = sx ? -8 : 8, dy = sy ? -8 : 8;
+      const x0 = c.x * T + (sx ? T - 1 + b : 1 - b), y0 = c.y * T - l + (sy ? T - 1 + b : 1 - b), dx = sx ? -8 : 8, dy = sy ? -8 : 8;
       ctx.beginPath(); ctx.moveTo(x0 + dx, y0); ctx.lineTo(x0, y0); ctx.lineTo(x0, y0 + dy); ctx.stroke();
     }
   }
   ctx.restore();
   if (B.flash) { ctx.fillStyle = `rgba(255,255,255,${Math.min(1, B.flash)})`; ctx.fillRect(0, 0, W, H); B.flash = Math.max(0, B.flash - clock.dt * 4); }
+  if (B.dark) { ctx.fillStyle = `rgba(30,0,40,${B.dark})`; ctx.fillRect(0, 0, W, H); }
   if (B.showCur && !B.busy) hud();
 }
-const RING = { player: '#4a8cff', enemy: '#ff4a4a', ally: '#5ad870' };
+const RING = { player: '#4a8cff', enemy: '#ff4a4a' };
 function drawUnit(u) {
-  const x = u.px * T + 16 + (u.ox || 0), y = u.py * T + 29 + (u.oy || 0);
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y - 1, 10, 4, 0, 0, 7); ctx.fill();
+  const fly = has(u, 'fly'), hover = fly ? 7 + Math.sin(clock.t * 3 + u.uid) * 2 : 0;
+  const x = u.px * T + 16 + (u.ox || 0), y = u.py * T + 29 + (u.oy || 0) - liftOf(u);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y - 1, fly ? 8 : 10, fly ? 3 : 4, 0, 0, 7); ctx.fill();
   ctx.strokeStyle = u.acted && u.side === 'player' ? '#707070' : RING[u.side]; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(x, y - 1, 11, 4.5, 0, 0, 7); ctx.stroke();
   // standing: the first walk frame; walking or picked: the walk cycle
   const A = u.anim;
   let an = 'walk', fr = 0;
   if (A) { an = A.name; fr = Math.min(FRAMES[an] - 1, Math.floor(A.t * A.fps)); }
-  else if (u.moving || u === B.sel) fr = 1 + Math.floor(clock.t * 9) % 8;
-  drawDoll(ctx, u.doll, an, an === 'hurt' ? 0 : u.dir, fr, x, y, { grey: u.acted && u.side === 'player' && B.phase === 'player', alpha: u.fade ?? 1, flash: u.flash || 0 });
+  else if (u.moving || u === B.sel || fly) fr = 1 + Math.floor(clock.t * (fly && !u.moving && u !== B.sel ? 5 : 9)) % 8;
+  // the dead walk half seen
+  const alpha = (u.fade ?? 1) * (u.ghost ? 0.72 : 1);
+  drawDoll(ctx, u.doll, an, an === 'hurt' ? 0 : u.dir, fr, x, y - hover, { grey: u.acted && u.side === 'player' && B.phase === 'player', alpha, flash: u.flash || 0 });
   if (u.flash) u.flash = Math.max(0, u.flash - clock.dt * 5);
-  if (u.boss) text('♛', x + 8, y - 50, '#ffd040', { shadow: '#000' });
+  if (u.boss) text('♛', x + 8, y - 50 - hover, '#ffd040', { shadow: '#000' });
+  if (u.stun) text('ZZ', x + 6, y - 44 - hover, '#ffa0ff', { shadow: '#000' });
 }
 
 // the panels: who is under the cursor, and the ground
@@ -145,17 +205,29 @@ function hud() {
     text('HP ' + u.hp + '/' + maxHp(u), px + 46, py + 22);
     bar(px + 46, py + 38, 72, u.hp, maxHp(u));
   }
-  const t = terrain(B.map, c.x, c.y);
-  windowBox(px, H - 46, 76, 42);
-  text(t.name, px + 38, H - 40, '#ffe8a8', { align: 'center' });
-  text('防' + t.def + ' 避' + t.avo, px + 38, H - 24, '#f0f0f0', { align: 'center' });
+  const t = terrain(B.map, c.x, c.y), h = height(c.x, c.y);
+  windowBox(px, H - 58, 80, 54);
+  text(t.name, px + 40, H - 52, '#ffe8a8', { align: 'center' });
+  text('防' + t.def + ' 避' + t.avo, px + 40, H - 36, '#f0f0f0', { align: 'center' });
+  text('高度 ' + h, px + 40, H - 20, h ? '#a0e0ff' : '#909090', { align: 'center' });
   if (B.turnTag) { windowBox(right ? 4 : W - 92, H - 26, 88, 22); text('第 ' + B.turn + ' 回合', right ? 48 : W - 48, H - 21, '#f0f0f0', { align: 'center' }); }
 }
 const unitAt = (x, y) => alive().find((u) => u.x === x && u.y === y);
+const tileTop = (x, y) => ({ x: x * T + 16, y: y * T + 8 - lift(x, y) });
 
 // ---------- motion ----------
 async function walk(u, path) {
-  u.moving = true; centerOnUnit(u);
+  centerOnUnit(u);
+  // a blink: gone in a flash, there in a flash
+  if (has(u, 'blink') && path.length > 1) {
+    sfx('warp');
+    for (let k = 1; k > 0; k -= clock.dt * 5) { u.fade = k; await frame(); }
+    const [lx, ly] = path[path.length - 1]; u.x = lx; u.y = ly; u.px = lx; u.py = ly; follow(lx, ly);
+    sparkle(u, '#c0f0ff');
+    for (let k = 0; k < 1; k += clock.dt * 5) { u.fade = k; await frame(); }
+    u.fade = 1; return;
+  }
+  u.moving = true;
   for (let i = 1; i < path.length; i++) {
     const [x0, y0] = path[i - 1], [x1, y1] = path[i];
     u.dir = x1 > x0 ? DIRS.right : x1 < x0 ? DIRS.left : y1 > y0 ? DIRS.down : DIRS.up;
@@ -168,26 +240,38 @@ async function walk(u, path) {
 }
 function centerOnUnit(u) { follow(u.x, u.y); }
 const face = (u, to) => { const dx = to.x - u.x, dy = to.y - u.y; u.dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? DIRS.right : DIRS.left) : (dy > 0 ? DIRS.down : DIRS.up); };
-async function play(u, name, fps = 12) {
-  u.anim = { name, t: 0, fps };
-  const n = FRAMES[name];
-  while (u.anim.t * fps < n) { u.anim.t += clock.dt; await frame(); }
-  u.anim = null;
-}
-const pop = (u, s, col = '#ffffff', big = false) => B.pops.push({ x: u.px * T + 16, y: u.py * T, s, col, big, t: 0 });
+const pop = (u, s, col = '#ffffff', big = false) => B.pops.push({ x: u.px * T + 16, y: u.py * T - liftOf(u), s, col, big, t: 0 });
 
-// a projectile from one to the other: an arrow or a ball of fire
-async function shot(a, d, kind) {
-  const x0 = a.px * T + 16, y0 = a.py * T + 6, x1 = d.px * T + 16, y1 = d.py * T + 6, len = Math.hypot(x1 - x0, y1 - y0), dur = Math.max(0.15, len / (kind === 'arrow' ? 420 : 260));
+// ---------- spells and sparks ----------
+// a spell from one to the other, drawn by its element; resolves when it lands
+async function shot(a, d, w) {
+  const elem = w.type === 'bow' ? 'arrow' : w.elem || 'fire';
+  const A = tileTop(a.x, a.y), D = tileTop(d.x, d.y), x0 = A.x, y0 = A.y - 2, x1 = D.x, y1 = D.y - 2, len = Math.hypot(x1 - x0, y1 - y0);
+  const dur = elem === 'arrow' ? Math.max(0.15, len / 420) : elem === 'thunder' || elem === 'light' ? 0.35 : Math.max(0.2, len / 240);
   let t = 0;
   const fx = { draw() {
-    const k = Math.min(1, t / dur), x = x0 + (x1 - x0) * k, y = y0 + (y1 - y0) * k - Math.sin(k * Math.PI) * (kind === 'arrow' ? len * 0.12 : 6);
-    if (kind === 'arrow') {
+    const k = Math.min(1, t / dur);
+    if (elem === 'arrow') {
+      const x = x0 + (x1 - x0) * k, y = y0 + (y1 - y0) * k - Math.sin(k * Math.PI) * len * 0.12;
       const ang = Math.atan2(y1 - y0 - Math.cos(k * Math.PI) * len * 0.12 * Math.PI, x1 - x0);
       ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.fillStyle = '#e8d8b0'; ctx.fillRect(-9, -1, 16, 2); ctx.fillStyle = '#c0c8d8'; ctx.fillRect(7, -2, 4, 4); ctx.fillStyle = '#d04040'; ctx.fillRect(-11, -2, 3, 4); ctx.restore();
+    } else if (elem === 'thunder') {
+      // a bolt out of the sky onto the foe
+      ctx.strokeStyle = `rgba(230,240,255,${1 - k * 0.5})`; ctx.lineWidth = 3; ctx.beginPath(); let yy = y1 - 120, xx = x1;
+      ctx.moveTo(xx, yy); while (yy < y1) { yy += 14; xx = x1 + (Math.random() - 0.5) * 16; ctx.lineTo(xx, Math.min(yy, y1)); } ctx.stroke();
+      ctx.strokeStyle = 'rgba(140,180,255,0.6)'; ctx.lineWidth = 7; ctx.stroke();
+    } else if (elem === 'light') {
+      // a pillar of light from above
+      const gr = ctx.createLinearGradient(x1 - 14, 0, x1 + 14, 0); gr.addColorStop(0, 'rgba(255,240,160,0)'); gr.addColorStop(0.5, `rgba(255,250,210,${0.9 - k * 0.4})`); gr.addColorStop(1, 'rgba(255,240,160,0)');
+      ctx.fillStyle = gr; ctx.fillRect(x1 - 14, y1 - 160, 28, 170);
+    } else if (elem === 'breath') {
+      // a cone of dragon fire
+      for (let i = 0; i < 14; i++) { const q = Math.max(0, k - i * 0.03), xx = x0 + (x1 - x0) * q, yy = y0 + (y1 - y0) * q; ctx.fillStyle = `rgba(255,${200 - i * 10},${40},${0.85 - i * 0.05})`; ctx.beginPath(); ctx.arc(xx + (Math.random() - 0.5) * 6, yy + (Math.random() - 0.5) * 6, 4 + i * 0.8, 0, 7); ctx.fill(); }
     } else {
-      for (let i = 0; i < 5; i++) { const q = Math.max(0, k - i * 0.05); const xx = x0 + (x1 - x0) * q, yy = y0 + (y1 - y0) * q - Math.sin(q * Math.PI) * 6; ctx.fillStyle = `rgba(255,${160 - i * 25},40,${0.9 - i * 0.16})`; ctx.beginPath(); ctx.arc(xx, yy, 7 - i, 0, 7); ctx.fill(); }
-      ctx.fillStyle = '#fff4c0'; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
+      // an orb: fire (orange), foxfire (blue-white), darkness (violet)
+      const col = elem === 'foxfire' ? [120, 200, 255] : elem === 'dark' ? [170, 60, 220] : [255, 150, 40];
+      for (let i = 0; i < 5; i++) { const q = Math.max(0, k - i * 0.05); const xx = x0 + (x1 - x0) * q, yy = y0 + (y1 - y0) * q - Math.sin(q * Math.PI) * 6; ctx.fillStyle = `rgba(${col[0]},${col[1] - i * 12},${col[2]},${0.9 - i * 0.16})`; ctx.beginPath(); ctx.arc(xx, yy, 7 - i, 0, 7); ctx.fill(); }
+      const xx = x0 + (x1 - x0) * k, yy = y0 + (y1 - y0) * k - Math.sin(k * Math.PI) * 6; ctx.fillStyle = '#fff8e0'; ctx.beginPath(); ctx.arc(xx, yy, 3, 0, 7); ctx.fill();
     }
   } };
   B.fx.push(fx);
@@ -196,13 +280,20 @@ async function shot(a, d, kind) {
 }
 // sparks where a blow lands
 function burst(d, col, n = 10, fire = false) {
-  const x = d.px * T + 16, y = d.py * T + 8, parts = Array.from({ length: n }, () => ({ a: Math.random() * 7, v: 40 + Math.random() * 90, s: 1 + Math.random() * 2 }));
+  const P = tileTop(d.x, d.y), x = P.x, y = P.y, parts = Array.from({ length: n }, () => ({ a: Math.random() * 7, v: 40 + Math.random() * 90, s: 1 + Math.random() * 2 }));
   let t = 0;
   const fx = { draw() {
     t += clock.dt; if (t > 0.4) { fx.done = true; return; }
     for (const p of parts) { ctx.fillStyle = fire ? `rgba(255,${120 + Math.random() * 100},40,${1 - t / 0.4})` : col; ctx.fillRect(x + Math.cos(p.a) * p.v * t, y + Math.sin(p.a) * p.v * t, p.s + 1, p.s + 1); }
     if (fire) { ctx.fillStyle = `rgba(255,140,40,${0.5 * (1 - t / 0.4)})`; ctx.beginPath(); ctx.arc(x, y, 6 + t * 50, 0, 7); ctx.fill(); }
   } };
+  B.fx.push(fx);
+}
+// rising motes: healing, blinking, joining
+function sparkle(u, col) {
+  const P = tileTop(u.x, u.y); let t = 0;
+  const motes = Array.from({ length: 14 }, (_, i) => ({ x: (Math.random() - 0.5) * 24, d: Math.random() * 0.4, s: 20 + Math.random() * 30, i }));
+  const fx = { draw() { t += clock.dt; if (t > 0.9) { fx.done = true; return; } for (const m of motes) { const k = Math.max(0, t - m.d); ctx.fillStyle = col; ctx.globalAlpha = Math.max(0, 1 - k / 0.6); ctx.fillRect(P.x + m.x, P.y + 14 - k * m.s * 2, 2, 2); } ctx.globalAlpha = 1; } };
   B.fx.push(fx);
 }
 
@@ -223,7 +314,7 @@ function fightHud(a, d) {
 }
 export async function fight(a, d) {
   B.busy = true;
-  const from = { x: a.x, y: a.y }, seq = resolve(a, d, B.map, from);
+  const from = { x: a.x, y: a.y }, seq = resolve(a, d, B.map, from, B.units);
   face(a, d); face(d, a);
   a.hpShown = a.hp; d.hpShown = d.hp;
   const off = fightHud(a, d);
@@ -232,7 +323,7 @@ export async function fight(a, d) {
   for (const s of seq) {
     const att = s.who === 'a' ? a : d, def = s.who === 'a' ? d : a, w = weaponOf(att);
     if (s.crit) { B.flash = 0.6; sfx('special'); pop(att, '必殺！', '#ffd040', true); await wait(0.3); }
-    // the swing; the blow lands on its middle frame (an arrow or fireball flies first)
+    // the swing; the blow lands on its middle frame (an arrow or a spell flies first)
     const anim = w.anim, n = FRAMES[anim], fps = anim === 'shoot' ? 22 : 14, hitAt = anim === 'shoot' ? 9 : Math.floor(n * 0.55);
     att.anim = { name: anim, t: 0, fps };
     const lunge = w.rng[1] === 1 && anim !== 'spellcast';
@@ -244,12 +335,14 @@ export async function fight(a, d) {
       if (lunge) { const k = Math.sin(Math.min(1, f / n) * Math.PI) * 6; att.ox = dx * k; att.oy = dy * k; }
       if (!landed && f >= hitAt) {
         landed = true;
-        if (anim === 'shoot') { sfx('slash'); await shot(att, def, 'arrow'); }
-        if (anim === 'spellcast') { sfx('fire'); await shot(att, def, 'fire'); }
+        if (anim === 'shoot') { sfx('slash'); await shot(att, def, w); }
+        if (anim === 'spellcast') { sfx({ thunder: 'bolt', light: 'holy', dark: 'abyss', foxfire: 'ice', breath: 'fire' }[w.elem] || 'fire'); await shot(att, def, w); }
         if (s.hit) {
           def.hp = s.left; def.flash = 1; B.shake = s.crit ? 10 : 4; sfx(s.crit ? 'crit' : 'hit');
           burst(def, '#fff8d0', s.crit ? 18 : 10, anim === 'spellcast');
           pop(def, String(s.dmg), s.dmg ? '#ffffff' : '#a0a0a0', s.crit);
+          if (s.heal) { att.hp = s.self; setTimeout(() => pop(att, '+' + s.heal, '#c080ff'), 250); }
+          if (s.stun) { def.stun = true; setTimeout(() => pop(def, '魅惑！', '#ff90e0', true), 350); }
           dealt[s.who] = true;
         } else {
           sfx('miss'); pop(def, 'MISS', '#a0d0ff');
@@ -262,26 +355,29 @@ export async function fight(a, d) {
     }
     att.anim = null; att.ox = att.oy = 0;
     await wait(0.25);
-    if (def.hp <= 0) { await die(def); break; }
+    if (def.hp <= 0) { await fall(def); break; }
   }
   await wait(0.3);
   off();
-  // experience for whoever of the player's side took part and lived
+  // experience for whoever of the player's side took part and is still standing
   for (const [u, o, w] of [[a, d, 'a'], [d, a, 'd']]) {
     if (u.dead || u.side !== 'player') continue;
-    await gainExp(u, expFor(u, o, dealt[w], o.dead));
+    await gainExp(u, expFor(u, o, dealt[w], o.dead || o.gone));
   }
   B.busy = false;
 }
-async function die(u) {
+// someone at 0 HP: a foe dies; one of ours other than Kael is carried off the field and will be back next chapter
+async function fall(u) {
   sfx('die');
   if (u.boss && B.ch.bossDeath) await talk(B.ch.bossDeath, B.units);
   if (u.id === 'kael') await talk([['kael', '可惡……我……還不能……倒在這裡……']], B.units);
+  else if (u.side === 'player') await talk([[u.id, '抱歉……我撐不住了，先撤退了！']], B.units);
   u.anim = { name: 'hurt', t: 0, fps: 10 };
   while (u.anim.t * 10 < FRAMES.hurt) { u.anim.t += clock.dt; await frame(); }
   u.anim = { name: 'hurt', t: 0.55, fps: 10 };
   for (let k = 1; k > 0; k -= clock.dt * 2) { u.fade = k; await frame(); }
   u.dead = true; u.fade = 1; u.anim = null;
+  if (u.side === 'player' && u.id !== 'kael') { u.gone = true; B.gone.push(u); }
 }
 async function gainExp(u, e) {
   if (!e) return;
@@ -319,15 +415,24 @@ async function showLevelUp(u, up) {
 // ---------- the player's turn ----------
 const players = () => alive().filter((u) => u.side === 'player');
 const enemies = () => alive().filter((u) => u.side === 'enemy');
-function clearMarks() { B.move = B.atk = B.mark = B.path = null; B.sel = null; }
+function clearMarks() { B.move = B.atk = B.mark = B.heal = B.path = null; B.sel = null; }
+// at the start of a side's turn: the dragon's blood heals, and the stunned lose this turn
+async function startOfTurn(side) {
+  for (const u of alive().filter((v) => v.side === side)) {
+    if (has(u, 'regen') && u.hp < maxHp(u)) { const h = Math.max(1, Math.floor(maxHp(u) * 0.1)); u.hp = Math.min(maxHp(u), u.hp + h); pop(u, '+' + h, '#80ff90'); }
+    if (u.stun) { u.stunNow = true; u.stun = false; }
+  }
+}
 
 async function playerPhase() {
   B.phase = 'player'; B.showCur = true; B.turnTag = true;
-  for (const u of players()) u.acted = false;
+  for (const u of players()) { u.acted = false; }
+  await startOfTurn('player');
+  for (const u of players()) if (u.stunNow) { u.acted = true; u.stunNow = false; }
   // the cursor back on the leader
   const lead = players().find((u) => u.id === 'kael') || players()[0];
   if (lead) { B.cur = { x: lead.x, y: lead.y }; follow(lead.x, lead.y); }
-  playMusic('battle');
+  playMusic(B.ch.music[1]);
   await banner('玩家回合', '#7ab0ff', '第 ' + B.turn + ' 回合');
   let shownEnemy = null;
   for (;;) {
@@ -363,7 +468,7 @@ async function mapMenu() {
 }
 async function unitList() {
   const list = players();
-  const i = await menu(list.map((u) => ({ label: u.name + '　' + CLASSES[u.cls].name, right: 'HP ' + u.hp + '/' + maxHp(u), disabled: false, color: u.acted ? '#909090' : '#f8f8f8' })), 40, 40, { w: 240, title: '部隊一覽' });
+  const i = await menu(list.map((u) => ({ label: u.name + '　' + CLASSES[u.cls].name, right: 'HP ' + u.hp + '/' + maxHp(u), color: u.acted ? '#909090' : '#f8f8f8' })), 40, 40, { w: 250, title: '部隊一覽' });
   if (i >= 0) { B.cur.x = list[i].x; B.cur.y = list[i].y; follow(B.cur.x, B.cur.y); }
 }
 
@@ -405,27 +510,39 @@ async function command(u) {
   }
 }
 const targetsFor = (u) => enemies().filter((e) => u.items.some((it) => canWield(u, it.id) && inRange(ITEMS[it.id], u, e)));
+const talkKey = (u, o) => u.id + '>' + o.id;
 async function actions(u, start) {
   for (;;) {
-    const foes = targetsFor(u), talkTo = alive().filter((o) => dist(o, u) === 1 && B.ch.talks[u.id + '>' + o.id] && !o.talked);
-    const v = B.ch.villages[key(u.x, u.y)] && !B.visited.has(key(u.x, u.y)) && u.side === 'player';
+    const foes = targetsFor(u);
+    const talkTo = alive().filter((o) => o !== u && dist(o, u) === 1 && B.ch.talks[talkKey(u, o)] && !B.ch.talks[talkKey(u, o)].used && (o.side === 'enemy' || o.side === 'player'));
+    const hurt = staffOf(u) ? players().filter((o) => o !== u && dist(o, u) === 1 && o.hp < maxHp(o)) : [];
+    const v = B.ch.villages[key(u.x, u.y)] && !B.visited.has(key(u.x, u.y));
+    const seize = B.ch.seize && u.id === 'kael' && u.x === B.ch.seize[0] && u.y === B.ch.seize[1];
     const opts = [];
+    if (seize) opts.push({ label: '壓制', id: 'seize' });
     if (foes.length) opts.push({ label: '攻擊', id: 'attack' });
+    if (hurt.length) opts.push({ label: '治癒', id: 'heal' });
     if (talkTo.length) opts.push({ label: '對話', id: 'talk' });
-    if (v) opts.push({ label: '拜訪', id: 'visit' });
+    if (v) opts.push({ label: terrain(B.map, u.x, u.y).name === '村莊' ? '拜訪' : '打開', id: 'visit' });
     opts.push({ label: '物品', id: 'items' }, { label: '裝備', id: 'gear' }, { label: '待命', id: 'wait' });
     const sx = (u.px * T - B.cam.x) < W / 2 ? W - 100 : 20;
     const i = await menu(opts, sx, 84);
     if (i < 0) return 'back';
     const id = opts[i].id;
     if (id === 'wait') return 'done';
+    if (id === 'seize') { sfx('level'); await banner('壓制完成！', '#ffd040'); B.over = 'win'; return 'done'; }
     if (id === 'attack') { const r = await chooseTarget(u, foes); if (r) return 'done'; continue; }
+    if (id === 'heal') { const r = await chooseHeal(u, hurt); if (r) return 'done'; continue; }
     if (id === 'talk') {
-      const o = talkTo[0];
+      const o = talkTo.length === 1 ? talkTo[0] : await pickOne(talkTo);
+      if (!o) continue;
       face(u, o); face(o, u);
-      await talk(B.ch.talks[u.id + '>' + o.id], B.units);
-      o.talked = true; o.side = 'player'; o.ai = null; o.acted = false; sfx('buff'); pop(o, '加入！', '#80ff90', true);
-      await wait(0.6);
+      const lines = B.ch.talks[talkKey(u, o)];
+      await talk(lines, B.units);
+      // the same person can be won over by more than one; once they have joined, the other talk is spent too
+      for (const k of Object.keys(B.ch.talks)) if (k.endsWith('>' + o.id) && o.side === 'enemy') B.ch.talks[k].used = true;
+      lines.used = true;
+      if (o.side === 'enemy') { o.side = 'player'; o.ai = null; o.acted = false; sfx('buff'); sparkle(o, '#a0ffb0'); pop(o, '加入！', '#80ff90', true); await wait(0.6); }
       return 'done';
     }
     if (id === 'visit') {
@@ -438,15 +555,43 @@ async function actions(u, start) {
         where.push({ id: it, uses: ITEMS[it].uses });
         await notice([ITEMS[it].name + '　入手！', where === u.items ? u.name + '收下了。' : '送到了輸送隊。']);
       }
+      refreshLook(u);
       return 'done';
     }
     if (id === 'items') { const r = await itemMenu(u); if (r === 'used') return 'done'; continue; }
     if (id === 'gear') { await equipScreen([u], B, 0); continue; }
   }
 }
+async function pickOne(list) {
+  const i = await menu(list.map((o) => ({ label: o.name })), W / 2 - 60, 100, { title: '對誰？' });
+  return i < 0 ? null : list[i];
+}
+async function chooseHeal(u, list) {
+  let k = 0;
+  B.heal = new Set(list.map((o) => key(o.x, o.y)));
+  await frame();
+  for (;;) {
+    const o = list[k]; B.cur.x = o.x; B.cur.y = o.y;
+    if (input.repeat('right') || input.repeat('down')) { k = (k + 1) % list.length; sfx('cursor'); }
+    if (input.repeat('left') || input.repeat('up')) { k = (k + list.length - 1) % list.length; sfx('cursor'); }
+    if (input.pressed('b')) { sfx('cancel'); B.heal = null; B.cur.x = u.x; B.cur.y = u.y; return false; }
+    if (input.pressed('a')) {
+      B.heal = null; face(u, o); B.showCur = false;
+      u.anim = { name: 'spellcast', t: 0, fps: 12 };
+      while (u.anim.t * 12 < FRAMES.spellcast) { u.anim.t += clock.dt; await frame(); }
+      u.anim = null;
+      const before = o.hp; o.hp = Math.min(maxHp(o), o.hp + healAmount(u)); sfx('heal'); sparkle(o, '#a0ffb0'); pop(o, '+' + (o.hp - before), '#80ff90', true);
+      await wait(0.6); B.showCur = true;
+      await gainExp(u, 12);
+      return true;
+    }
+    await frame();
+  }
+}
 async function itemMenu(u) {
   for (;;) {
-    const i = await menu(u.items.map((it) => ({ label: ITEMS[it.id].name, right: it.uses != null ? it.uses + '' : canWield(u, it.id) && weaponOf(u) === ITEMS[it.id] && u.items.indexOf(it) === u.items.findIndex((x) => canWield(u, x.id)) ? '裝備中' : '' })), 40, 50, { w: 180, title: '物品' });
+    const inHand = weaponOf(u) && u.items.find((x) => canWield(u, x.id));
+    const i = await menu(u.items.map((it) => ({ label: ITEMS[it.id].name, right: it.uses != null ? it.uses + '' : it === inHand ? '裝備中' : '' })), 40, 50, { w: 180, title: '物品' });
     if (i < 0) return null;
     const it = u.items[i], I = ITEMS[it.id];
     const opts = [];
@@ -457,7 +602,7 @@ async function itemMenu(u) {
     if (j < 0) continue;
     if (opts[j].id === 'equip') { equipWeapon(u, i); sfx('buff'); continue; }
     if (opts[j].id === 'use') {
-      const before = u.hp; u.hp = Math.min(maxHp(u), u.hp + I.heal); sfx('heal'); pop(u, '+' + (u.hp - before), '#80ff90', true);
+      const before = u.hp; u.hp = Math.min(maxHp(u), u.hp + I.heal); sfx('heal'); sparkle(u, '#a0ffb0'); pop(u, '+' + (u.hp - before), '#80ff90', true);
       it.uses--; if (it.uses <= 0) u.items.splice(i, 1);
       await wait(0.7); return 'used';
     }
@@ -467,16 +612,10 @@ async function itemMenu(u) {
 
 // picking whom to strike, with the numbers of the exchange shown before it is sure
 async function chooseTarget(u, foes) {
-  // the weapons that can reach any of them; the one in hand first
   let k = 0;
-  const marks = () => { B.mark = new Set(foes.map((f) => key(f.x, f.y))); };
-  marks();
+  B.mark = new Set(foes.map((f) => key(f.x, f.y)));
   let off = null;
-  const show = () => {
-    if (off) off();
-    const d = foes[k]; B.cur.x = d.x; B.cur.y = d.y; follow(d.x, d.y);
-    off = forecastWindow(u, d);
-  };
+  const show = () => { if (off) off(); const d = foes[k]; B.cur.x = d.x; B.cur.y = d.y; follow(d.x, d.y); off = forecastWindow(u, d); };
   // a weapon that reaches them goes in hand
   const ensureWeapon = (d) => { if (!inRange(weaponOf(u), u, d)) { const i = u.items.findIndex((it) => canWield(u, it.id) && inRange(ITEMS[it.id], u, d)); if (i >= 0) equipWeapon(u, i); } };
   ensureWeapon(foes[0]); show();
@@ -497,27 +636,33 @@ async function chooseTarget(u, foes) {
   }
 }
 function forecastWindow(a, d) {
-  const { A, D } = forecast(a, d, B.map, a);
+  const { A, D } = forecast(a, d, B.map, a, B.units);
   return pushLayer(() => {
     const x = (a.px * T - B.cam.x) < W / 2 ? W - 172 : 8, y = 40, w = 164;
-    windowBox(x, y, w, 132);
+    windowBox(x, y, w, 146);
     text(a.name, x + 40, y + 8, '#c8dcff', { align: 'center' }); text(d.name, x + w - 40, y + 8, '#ffa0a0', { align: 'center' });
     const wa = weaponOf(a), wd = weaponOf(d);
     text(wa ? wa.name : '-', x + 40, y + 24, '#e0e0c0', { align: 'center' }); text(wd ? wd.name : '-', x + w - 40, y + 24, '#e0e0c0', { align: 'center' });
     const rows = [['HP', a.hp, d.hp], ['威力', A ? A.dmg + (A.twice ? ' ×2' : '') : '-', D ? D.dmg + (D.twice ? ' ×2' : '') : '-'], ['命中', A ? A.hit : '-', D ? D.hit : '-'], ['必殺', A ? A.crit : '-', D ? D.crit : '-']];
     rows.forEach(([n, l, r], i) => { const yy = y + 46 + i * 18; text(String(l), x + 40, yy, '#fff', { align: 'center' }); text(n, x + w / 2, yy, '#ffe8a8', { align: 'center' }); text(String(r), x + w - 40, yy, '#fff', { align: 'center' }); });
-    if (A && A.tri) text(A.tri > 0 ? '▲ 武器相剋有利' : '▼ 武器相剋不利', x + w / 2, y + 116, A.tri > 0 ? '#80ff90' : '#ff9080', { align: 'center' });
+    const notes = [];
+    if (A && A.tri) notes.push([A.tri > 0 ? '▲武器相剋有利' : '▼武器相剋不利', A.tri > 0 ? '#80ff90' : '#ff9080']);
+    if (A && A.up) notes.push([A.up > 0 ? '▲高地優勢' : '▼位處低地', A.up > 0 ? '#80e0ff' : '#ff9080']);
+    if (A && A.eff) notes.push(['★特效', '#ffd040']);
+    notes.slice(0, 2).forEach(([s, c], i) => text(s, x + w / 2, y + 116 + i * 14, c, { align: 'center' }));
   });
 }
 
 // ---------- the enemy's turn ----------
 async function enemyPhase() {
   B.phase = 'enemy'; B.showCur = false; B.turnTag = false;
-  playMusic('danger');
+  playMusic(B.ch.music[2]);
   await banner('敵軍回合', '#ff6a5a');
+  await startOfTurn('enemy');
   const list = enemies().slice().sort((a, b) => nearest(a) - nearest(b));
   for (const e of list) {
     if (e.dead || B.over || e.side !== 'enemy') continue;
+    if (e.stunNow) { e.stunNow = false; pop(e, '無法行動', '#ffa0ff'); await wait(0.4); continue; }
     await enemyAct(e);
     await checkEnd();
   }
@@ -532,20 +677,23 @@ async function enemyAct(e) {
     const t = threat(e, B.units, B.map);
     if (players().some((p) => t.hits.has(key(p.x, p.y)))) e.roused = true; else return;
   }
-  // the best blow it can strike from any square it can reach
+  // the best blow it can strike from any square it can reach, with any weapon it carries
   let best = null;
+  const weapons = e.items.map((it, i) => [i, ITEMS[it.id]]).filter(([i]) => canWield(e, e.items[i].id));
   for (const n of R.values()) {
     if (n.taken && !(n.x === e.x && n.y === e.y)) continue;
-    for (const p of players()) {
-      if (!inRange(w, n, p)) continue;
-      const { A, D } = forecast(e, p, B.map, n);
+    for (const p of players()) for (const [wi, wp] of weapons) {
+      if (!inRange(wp, n, p)) continue;
+      if (wi !== 0) equipWeapon(e, wi);
+      const { A, D } = forecast(e, p, B.map, n, B.units);
       if (!A) continue;
       const dmg = A.dmg * (A.twice ? 2 : 1), kill = dmg >= p.hp, back = D ? D.dmg * D.hit / 100 : 0;
-      const score = dmg * A.hit / 100 + (kill ? 40 : 0) - back * 0.5 + (p.id === 'kael' ? 3 : 0) + terrain(B.map, n.x, n.y).avo * 0.05;
-      if (!best || score > best.score) best = { score, n, p };
+      const score = dmg * A.hit / 100 + (kill ? 40 : 0) - back * 0.5 + (p.id === 'kael' ? 3 : 0) + terrain(B.map, n.x, n.y).avo * 0.05 + height(n.x, n.y) * 0.5;
+      if (!best || score > best.score) best = { score, n, p, wid: e.items[0].id };
     }
   }
   if (best) {
+    const wi = e.items.findIndex((it) => it.id === best.wid); if (wi > 0) equipWeapon(e, wi);
     B.cur = { x: e.x, y: e.y }; follow(e.x, e.y); await wait(0.25);
     if (best.n.x !== e.x || best.n.y !== e.y) await walk(e, pathTo(R, best.n.x, best.n.y));
     await wait(0.15);
@@ -570,10 +718,10 @@ async function checkEnd() {
   const k = B.units.find((u) => u.id === 'kael');
   if (k.dead) { B.over = 'lose'; return; }
   const boss = B.units.find((u) => u.boss);
-  if (boss && boss.dead) B.over = 'win';
+  if (!B.ch.seize && boss && boss.dead) B.over = 'win';
 }
 async function turnEnd() {
-  // forts heal whoever stands in them
+  // forts and thrones heal whoever stands in them
   for (const u of alive()) {
     const t = terrain(B.map, u.x, u.y);
     if (t.heal && u.hp < maxHp(u)) { const h = Math.max(1, Math.floor(maxHp(u) * t.heal)); u.hp = Math.min(maxHp(u), u.hp + h); pop(u, '+' + h, '#80ff90'); }
@@ -584,7 +732,7 @@ async function turnEnd() {
     for (const [id, x, y, lv, ai] of R.units) { if (unitAt(x, y)) continue; const u = makeUnit(id, 'enemy', x, y, lv, ai); refreshLook(u); u.px = x; u.py = y; u.fade = 0; B.units.push(u); }
     centerOn(R.units[0][1], R.units[0][2]);
     for (let k = 0; k < 1; k += clock.dt * 2) { for (const u of B.units) if (u.fade < 1) u.fade = Math.min(1, k + 0.01); await frame(); }
-    for (const u of B.units) u.fade = 1;
+    for (const u of B.units) if (u.fade !== undefined && u.fade < 1) u.fade = 1;
     if (R.say) await talk(R.say, B.units);
   }
 }
