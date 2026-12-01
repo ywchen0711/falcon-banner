@@ -7,7 +7,7 @@ import { playMusic, sfx, stopMusic } from './audio.js';
 import { ITEMS, PEOPLE, RACES } from './data.js';
 import { newEcon, econOf, addRep, shopScreen } from './shop.js';
 import { CHAPTERS } from './story.js';
-import { setupBattle, runBattle, battle, centerOn, restore } from './battle.js';
+import { setupBattle, runBattle, battle, centerOn, restore, TACTICS } from './battle.js';
 import { initSaves, slotScreen, latest } from './saves.js';
 import { saveUnit, makeUnit, growTo } from './rules.js';
 import { talk, menu, notice } from './ui.js';
@@ -115,6 +115,8 @@ async function chapter(state) {
   const k = B.units.find((u) => u.id === 'kael'); centerOn(k.x, k.y, true);
   await chapterCard(ch);
   await talk(ch.opening, B.units);
+  // the rules of positioning, once
+  if (!state.toldTactics) { state.toldTactics = true; await notice(['戰術說明', ...TACTICS]); }
   // a merchant caught on the field cries out
   const m = B.units.find((u) => u.side === 'npc');
   if (m) { centerOn(m.x, m.y); await talk([['@', m.name, '救命啊！我只是個路過的商人！'], ['@', m.name, '誰能護我到戰鬥結束，我的貨全都便宜賣！（站在旁邊可以「交易」）']], B.units); centerOn(k.x, k.y); }
@@ -139,7 +141,7 @@ async function chapter(state) {
     }
     if (id === 'story') await storyRecap(state.ch);
     if (id === 'people') await peopleBook(peopleOf(state));
-    if (id === 'goal') await notice([ch.title, '目標：' + ch.goal, '敗北條件：凱爾陣亡', '同伴倒下時會撤退，下一章歸隊。', ...(B.units.some((u) => u.side === 'npc') ? ['戰場上有行商：保護他到最後，他的種族會更喜歡你。'] : [])]);
+    if (id === 'goal') await notice([ch.title, '目標：' + ch.goal, '敗北條件：凱爾陣亡', '同伴倒下時會撤退，下一章歸隊。', '', ...TACTICS, ...(B.units.some((u) => u.side === 'npc') ? ['戰場上有行商：保護他到最後，他的種族會更喜歡你。'] : [])]);
   }
   return fightIt(state, ch, B);
 }

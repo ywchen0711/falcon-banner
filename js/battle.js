@@ -32,7 +32,7 @@ export function setupBattle(ch, party, supply, econ = null) {
   party.slice(0, ch.slots.length).forEach((p, i) => B.units.push(makeUnit(p.id, 'player', ch.slots[i][0], ch.slots[i][1], null, null, p.saved)));
   for (const [id, x, y, lv, ai, extra] of ch.enemies) B.units.push(makeUnit(id, 'enemy', x, y, lv + (ch.lvAdd || 0), ai, null, extra));
   if (ch.merchant) placeMerchant();
-  for (const u of B.units) { refreshLook(u); u.px = u.x; u.py = u.y; }
+  for (const u of B.units) { refreshLook(u); u.px = u.x; u.py = u.y; faceFoe(u); }
   B.rot = 0; B.grounds = [];
   B.ground = groundFor(0);
   const k = B.units.find((u) => u.id === 'kael') || { x: MW >> 1, y: MH >> 1 };
@@ -42,6 +42,18 @@ export function setupBattle(ch, party, supply, econ = null) {
 }
 export const battle = () => B;
 const chN = () => CHAPTERS.indexOf(B.ch) + 1;
+// turning to the nearest foe: whoever ends a turn without striking faces the danger, so a back is open only to those
+// who get round it (one draws the foe's eye from the front, another strikes from behind)
+function faceFoe(u) {
+  let best = null;
+  for (const o of B.units) if (!o.dead && foeOf(u, o) && (!best || dist(o, u) < dist(best, u))) best = o;
+  if (best) face(u, best);
+}
+
+// the rules of positioning, as told to the player
+export const TACTICS = ['背擊（從背後）：威力+3、命中+20、必殺+10、無反擊', '側擊（從側面）：威力+1、命中+10',
+  '挾擊（夥伴在敵人另一側）：威力+2、命中+10', '敵人身旁的格子會擋下移動（穿影、瞬移除外）',
+  '被攻擊的人轉身面向攻擊者；沒出手的人面向最近的敵人', '先由一人正面吸引，再由另一人繞到背後。敵人也會這麼做！'];
 
 // ---------- the travelling merchants (shop.js) ----------
 // one of the land's folk, caught between the party and the foes: a foe to the enemy, a shop to whoever stands by
@@ -83,7 +95,7 @@ async function merchantsMove() {
       const s = Math.min(6, ...foes.map((e) => dist(e, n))) * 10 - (ours.length ? Math.min(...ours.map((p) => dist(p, n))) : 0) * 3 - n.cost;
       if (!best || s > best.s) best = { s, n };
     }
-    if (best && (best.n.x !== m.x || best.n.y !== m.y)) { follow(m.x, m.y); await wait(0.1); await walk(m, pathTo(R, best.n.x, best.n.y)); }
+    if (best && (best.n.x !== m.x || best.n.y !== m.y)) { follow(m.x, m.y); await wait(0.1); await walk(m, pathTo(R, best.n.x, best.n.y)); faceFoe(m); }
   }
 }
 
@@ -499,7 +511,7 @@ async function sparkFx(u, label, col) {
 }
 // art: the art the attacker chose (its WP is paid here)
 export async function fight(a, d, art = null) {
-  B.busy = true;
+  B.busy = true; a.struck = true;
   if (art) a.wp -= ARTS[art].wp;
   const from = { x: a.x, y: a.y }, seq = resolve(a, d, B.map, from, B.units, art);
   face(a, d); face(d, a);
@@ -692,7 +704,7 @@ async function mapMenu() {
     B.loaded = s; B.over = 'load'; return 'end';
   }
   if (i === 0) { await unitList(); return null; }
-  if (i === 1) { await notice([B.ch.title, '目標：' + B.ch.goal, '敗北條件：凱爾陣亡', '第 ' + B.turn + ' 回合']); return null; }
+  if (i === 1) { await notice([B.ch.title, '目標：' + B.ch.goal, '敗北條件：凱爾陣亡', '第 ' + B.turn + ' 回合', '', ...TACTICS]); return null; }
   if (i === 2) { await storyRecap(B.lore ? B.lore.ch : 0); return null; }
   if (i === 3) { const ids = new Set([...(B.lore ? B.lore.party.map((p) => p.id) : []), ...players().filter((u) => u.id).map((u) => u.id)]); await peopleBook([...ids].map((id) => ({ id, lv: (players().find((u) => u.id === id) || {}).lv || PEOPLE[id].lv }))); return null; }
   if (i === 4) { for (const u of players()) u.acted = true; return 'end'; }
@@ -726,7 +738,9 @@ async function command(u) {
         clearMarks(); B.sel = u; B.showCur = false;
         await walk(u, path);
         B.showCur = true;
+        u.struck = false;
         const r = await actions(u, start);
+        if (r !== 'back' && !u.struck) faceFoe(u);
         if (r === 'back') {
           // put them back where they stood and choose again
           u.x = start.x; u.y = start.y; u.px = u.x; u.py = u.y; u.dir = start.dir; B.cur.x = u.x; B.cur.y = u.y; follow(u.x, u.y);
@@ -897,7 +911,7 @@ function forecastWindow(a, d, art = null) {
   const Ar = art && ARTS[art];
   return pushLayer(() => {
     const x = (V(a.px, a.py)[0] * T - B.cam.x + margin()[0]) < W / 2 ? W - 172 : 8, y = 36, w = 164;
-    windowBox(x, y, w, 168);
+    windowBox(x, y, w, 186);
     text(a.name, x + 40, y + 8, '#c8dcff', { align: 'center' }); text(d.name, x + w - 40, y + 8, '#ffa0a0', { align: 'center' });
     const wa = weaponOf(a), wd = weaponOf(d);
     text(wa ? wa.name : '-', x + 40, y + 24, '#e0e0c0', { align: 'center' }); text(wd ? wd.name : '-', x + w - 40, y + 24, '#e0e0c0', { align: 'center' });
@@ -908,10 +922,12 @@ function forecastWindow(a, d, art = null) {
     text(Ar ? '絕招：' + Ar.name + '（WP ' + Ar.wp + '）' : '普通攻擊', x + w / 2, y + 120, Ar ? '#ffd070' : '#c0c8e0', { align: 'center' });
     text('WP ' + a.wp + '/' + maxWp(a) + (artsFor(a).length ? '　C：切換絕招' : ''), x + w / 2, y + 134, '#8090b0', { align: 'center' });
     const notes = [];
+    if (A && A.flank) notes.push([A.flank === 'back' ? '▲背擊・無反擊' : '▲側擊', '#80ff90']);
+    if (A && A.pin) notes.push(['▲挾擊', '#80ff90']);
     if (A && A.tri) notes.push([A.tri > 0 ? '▲武器相剋有利' : '▼武器相剋不利', A.tri > 0 ? '#80ff90' : '#ff9080']);
     if (A && A.up) notes.push([A.up > 0 ? '▲高地優勢' : '▼位處低地', A.up > 0 ? '#80e0ff' : '#ff9080']);
     if (A && A.eff) notes.push(['★特效', '#ffd040']);
-    if (notes.length) text(notes.slice(0, 2).map((n) => n[0]).join(' '), x + w / 2, y + 150, notes[0][1], { align: 'center' });
+    notes.slice(0, 2).forEach(([s2, c], i) => text(s2, x + w / 2, y + 150 + i * 16, c, { align: 'center' }));
   });
 }
 
@@ -975,6 +991,7 @@ async function enemyAct(e) {
   let stop = 0;
   for (let i = 1; i < full.length; i++) { const n = R.get(key(full[i][0], full[i][1])); if (!n) break; if (!n.taken) stop = i; }
   if (stop > 0) { follow(e.x, e.y); await wait(0.1); await walk(e, full.slice(0, stop + 1)); }
+  faceFoe(e);
 }
 
 // ---------- the turn's end ----------

@@ -123,14 +123,17 @@ export function stepCost(u, map, x0, y0, x1, y1) {
   return t.cost + (up > 0 ? 1 : 0);
 }
 
-// where a soldier can walk this turn: { 'x,y': { cost, from } }; friends can be walked through, foes only by some
+// where a soldier can walk this turn: { 'x,y': { cost, from } }; friends can be walked through, foes only by some.
+// a square beside a foe stops the walk there (its zone of control), except for those who slip past (穿影, 瞬移)
 export function reach(u, units, map, moveLeft = mov(u)) {
   const through = has(u, 'pass') || has(u, 'blink');
   const foes = new Set(units.filter((o) => !o.dead && foeOf(u, o)).map((o) => key(o.x, o.y)));
+  const held = (x, y) => !through && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => foes.has(key(x + dx, y + dy)));
   const out = new Map([[key(u.x, u.y), { cost: 0, from: null, x: u.x, y: u.y }]]), q = [[u.x, u.y, 0]];
   while (q.length) {
     q.sort((a, b) => a[2] - b[2]);
     const [x, y, c] = q.shift();
+    if ((x !== u.x || y !== u.y) && held(x, y)) continue;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, ny = y + dy, k = key(nx, ny), nc = c + stepCost(u, map, x, y, nx, ny);
       if (nc > moveLeft || (foes.has(k) && !through)) continue;
@@ -171,6 +174,19 @@ export function threat(u, units, map) {
 const triangle = (wa, wd) => (!wa || !wd ? 0 : BEATS[wa.type] === wd.type ? 1 : BEATS[wd.type] === wa.type ? -1 : 0);
 const attackSpeed = (u, w) => stat(u, 4) - Math.max(0, (w ? w.wt : 0) - stat(u, 1));
 const effective = (w, d) => !!w.eff && (w.eff.includes(d.race) || (w.eff.includes('fly') && has(d, 'fly')));
+// where a blow comes from as the one struck sees it: 'back' (from behind), 'side', or null (from in front)
+const DV = [[0, -1], [-1, 0], [0, 1], [1, 0]];
+export function flankOf(d, from, at = d) {
+  if (d.dir == null) return null;
+  const [fx, fy] = DV[d.dir], dot = fx * (from.x - at.x) + fy * (from.y - at.y);
+  return dot < 0 ? 'back' : dot === 0 ? 'side' : null;
+}
+// 挾擊: a friend of the striker standing on the far side of the one struck, in a straight line
+function pincer(a, from, at, units) {
+  const dx = Math.sign(from.x - at.x), dy = Math.sign(from.y - at.y);
+  if (dx && dy) return false;
+  return (units || []).some((o) => !o.dead && o !== a && o.side === a.side && o.x === at.x - dx && o.y === at.y - dy);
+}
 // friends standing next to a soldier who lend them something (神佑: avoid), foes who take something (威壓: hit)
 function around(u, units, skill, friend, byTrait = false) { return (units || []).some((o) => !o.dead && o !== u && dist(o, u) === 1 && (byTrait ? trait(o, skill) : has(o, skill)) && (friend ? !foeOf(o, u) : foeOf(o, u))); }
 // what one side would do to the other: damage, hit, crit, whether it strikes twice, whether it can strike at all
@@ -185,24 +201,28 @@ export function sideOf(a, d, map, wa = weaponOf(a), wd = weaponOf(d), from = a, 
   const bonus = (trait(a, 'desperate') && hurt(a) ? 3 : 0) + (trait(a, 'bold') && init ? 2 : 0) + (trait(a, 'riposte') && !init ? 2 : 0)
     + (trait(a, 'slayer') && (d.race === 'demon' || d.race === 'ghost') ? 4 : 0) + (trait(a, 'wyrmbane') && d.race === 'dragon' ? 4 : 0);
   const rk = rankOf(a, wa.type);
-  const power = (wa.type === 'magic' ? stat(a, 2) : stat(a, 1)) + wa.mt * (eff ? 2 : 1) + tri + up + bonus + Math.floor(rk / 2);
+  // the one who strikes first may come at the back (背擊: might +3, hit +20, crit +10, no blow back) or the side
+  // (側擊: might +1, hit +10), and with a friend on the far side (挾擊: might +2, hit +10)
+  const fl = init ? flankOf(d, from, at) : null, pin = init && pincer(a, from, at, units);
+  const pos = (fl === 'back' ? 3 : fl === 'side' ? 1 : 0) + (pin ? 2 : 0), posHit = (fl === 'back' ? 20 : fl === 'side' ? 10 : 0) + (pin ? 10 : 0);
+  const power = (wa.type === 'magic' ? stat(a, 2) : stat(a, 1)) + wa.mt * (eff ? 2 : 1) + tri + up + bonus + Math.floor(rk / 2) + pos;
   const guard0 = Math.max(0, (magic ? stat(d, 7) : stat(d, 6)) + (has(d, 'fly') ? 0 : T.def) + (around(d, units, 'guardian', true, true) ? 2 : 0) - (trait(a, 'pierce') ? 2 : 0));
   // 破甲 (daggers, the rapier): a share of the guard ignored
   const guard = guard0 - Math.floor(guard0 * (wa.pen || 0));
   const hit = wa.hit + stat(a, 3) * 2 + Math.floor(stat(a, 5) / 2) + tri * 15 + up * 10 - (around(a, units, 'terror', false) ? 15 : 0)
-    + rk * 3 + (trait(a, 'sharp') ? 15 : 0) + (trait(a, 'focus') && full(a) ? 10 : 0) + (trait(a, 'heights') && up > 0 ? 10 : 0) + (around(a, units, 'rally', true, true) ? 10 : 0);
+    + rk * 3 + posHit + (trait(a, 'sharp') ? 15 : 0) + (trait(a, 'focus') && full(a) ? 10 : 0) + (trait(a, 'heights') && up > 0 ? 10 : 0) + (around(a, units, 'rally', true, true) ? 10 : 0);
   const avo = attackSpeed(d, wd) * 2 + stat(d, 5) + (has(d, 'fly') ? 0 : T.avo) + gearAvo(d) + (around(d, units, 'aura', true) ? 15 : 0)
     + (trait(d, 'evasive') ? 15 : 0) + (trait(d, 'focus') && full(d) ? 10 : 0) + (trait(d, 'forester') && tileAt(map, at.x, at.y) === 'f' ? 10 : 0) - (around(d, units, 'menace', false, true) ? 10 : 0);
   return {
     // a blow that lands always does something: a fifth of its might at the least
     dmg: Math.max(Math.floor(power / 5), power - guard), pow: power, grd: guard, hitRaw: hit - avo, magic, hit: Math.max(0, Math.min(100, hit - avo)),
-    crit: Math.max(0, Math.min(100, (wa.crit || 0) + Math.floor(stat(a, 3) / 2) - stat(d, 5) + (trait(a, 'keen') ? 15 : 0))),
-    twice: attackSpeed(a, wa) >= attackSpeed(d, wd) + (trait(a, 'quick') ? 3 : 4), tri, eff, up,
+    crit: Math.max(0, Math.min(100, (wa.crit || 0) + Math.floor(stat(a, 3) / 2) - stat(d, 5) + (trait(a, 'keen') ? 15 : 0) + (fl === 'back' ? 10 : 0))),
+    twice: attackSpeed(a, wa) >= attackSpeed(d, wd) + (trait(a, 'quick') ? 3 : 4), tri, eff, up, flank: fl, pin,
   };
 }
 export function forecast(a, d, map, from, units = null) {
-  // a soldier who cannot move (stunned) cannot strike back either
-  const A = sideOf(a, d, map, weaponOf(a), weaponOf(d), from, d, units, true), D = d.stun ? null : sideOf(d, a, map, weaponOf(d), weaponOf(a), d, from, units, false);
+  // a soldier who cannot move (stunned) cannot strike back either, nor one struck from behind
+  const A = sideOf(a, d, map, weaponOf(a), weaponOf(d), from, d, units, true), D = d.stun || (A && A.flank === 'back') ? null : sideOf(d, a, map, weaponOf(d), weaponOf(a), d, from, units, false);
   return { A, D };
 }
 // the whole exchange, decided now: [{ who: 'a'|'d', hit, crit, dmg, left, heal, stun }] until someone falls
