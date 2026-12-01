@@ -26,7 +26,7 @@ export const MORE = {
   // ======================================================================== part one: the human lands
   2: C({
     title: '第二章　霜溪的黎明', type: 'escape', kind: 'field', seed: 2, theme: 'forest', music: HUMAN,
-    foes: [['soldier', 4, 2], ['swordsman', 3, 2], ['hunter', 2, 2]],
+    foes: [['soldier', 3, 2], ['swordsman', 3, 2], ['hunter', 2, 2]], supply: ['vulnerary'],
     intro: [['#', '黑牙幫退去的那一夜，王國騎士團的火把出現在山丘上。'], ['#', '宰相的追兵，比預料中來得更快。']],
     opening: [
       ['barton', '是王國的正規軍……他們連村子都要燒嗎！'],

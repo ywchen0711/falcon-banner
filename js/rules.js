@@ -8,7 +8,7 @@ export function generic(cls, lv, k = 0) {
   const G = GENERICS[cls], gr = CLASSES[cls].grow;
   const stats = G.stats.map((v, i) => v + Math.floor(((lv - 1) * gr[i] + (k * 37 % 50)) / 100));
   const items = G.alt && k % 2 ? G.alt.slice() : G.items.slice();
-  return { name: CLASSES[cls].name, race: G.race, cls, lv, body: G.body || 'm', stats, base: G.looks[k % G.looks.length], items, gear: G.gear(k), ghost: G.ghost };
+  return { name: CLASSES[cls].name, race: G.race, cls, lv, body: G.body || 'm', stats, base: G.looks[k % G.looks.length], items, gear: G.gear(k, lv), ghost: G.ghost };
 }
 // a soldier from a person's sheet (PEOPLE) or a plain one (GENERICS); saved: their state from an earlier chapter
 // extra: a plain soldier made a named foe ({ name, boss, items, gear, hp: extra HP })

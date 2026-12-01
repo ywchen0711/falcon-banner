@@ -704,7 +704,7 @@ async function mapMenu() {
     B.loaded = s; B.over = 'load'; return 'end';
   }
   if (i === 0) { await unitList(); return null; }
-  if (i === 1) { await notice([B.ch.title, '目標：' + B.ch.goal, '敗北條件：凱爾陣亡', '第 ' + B.turn + ' 回合', ...(endless() ? ['援軍會不斷出現、越來越強：想練功可以多待，想過關就快達成目標。'] : []), '', ...TACTICS]); return null; }
+  if (i === 1) { await notice([B.ch.title, '目標：' + B.ch.goal, '敗北條件：凱爾陣亡', '第 ' + B.turn + ' 回合', ...(endless() ? ['援軍會不斷出現、越來越強：想練功可以多待，想過關就快達成目標。'] : []), '游標停在敵人身上可以看他的攻擊範圍；有些敵人會守著不動，靠近才會出手。', '', ...TACTICS]); return null; }
   if (i === 2) { await storyRecap(B.lore ? B.lore.ch : 0); return null; }
   if (i === 3) { const ids = new Set([...(B.lore ? B.lore.party.map((p) => p.id) : []), ...players().filter((u) => u.id).map((u) => u.id)]); await peopleBook([...ids].map((id) => ({ id, lv: (players().find((u) => u.id === id) || {}).lv || PEOPLE[id].lv }))); return null; }
   if (i === 4) { for (const u of players()) u.acted = true; return 'end'; }
@@ -1035,7 +1035,7 @@ async function arrive(list, say, label, sub = '') {
 // from whichever edge squares are farthest from the party (at most 24 foes on the field). Harder for whoever lingers,
 // and there for whoever wants to train: the battle ends whenever the goal is met. (Not when every foe must fall, nor
 // when the field is to be held.)
-const endless = () => !!B.ch.waveKinds && goalOf() !== 'rout' && goalOf() !== 'survive';
+const endless = () => !!B.ch.waveKinds && chN() >= 5 && goalOf() !== 'rout' && goalOf() !== 'survive';
 async function endlessWave() {
   const last = Math.max(0, ...B.ch.reinforce.map((r) => r.turn));
   if (!endless() || B.turn <= last || (B.turn - last) % 2 || enemies().length >= 24) return;
@@ -1045,7 +1045,9 @@ async function endlessWave() {
   for (let x = 0; x < B.MW; x++) for (let y = 0; y < B.MH; y++) {
     if (x && y && x < B.MW - 1 && y < B.MH - 1) continue;
     const near = Math.min(...ours.map((p) => dist(p, { x, y })));
-    if (near >= 6 && !unitAt(x, y)) spots.push([x, y, near]);
+    // (never near a way out: on the road to an exit they are pursuers)
+    const exitNear = goalOf() === 'escape' && B.map.some((r, yy) => [...r].some((c, xx) => c === 'X' && Math.abs(xx - x) + Math.abs(yy - y) < 6));
+    if (near >= 6 && !exitNear && !unitAt(x, y)) spots.push([x, y, near]);
   }
   const list = [];
   for (let j = 0; j < size; j++) {

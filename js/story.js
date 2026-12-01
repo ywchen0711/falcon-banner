@@ -826,6 +826,15 @@ for (let n = 1; n <= 45; n++) {
   else CHAPTERS.push(MORE[n]);
 }
 
+// ---------- the first chapters: half the foes hold their ground ----------
+// in chapters 1-5 every other foe that would charge waits instead, stirring only once one of ours comes within its
+// reach: the field can be taken a group at a time, by whoever reads the ranges (shown when the cursor rests on a foe)
+for (const [i, ch] of CHAPTERS.entries()) {
+  if (i + 1 > 5) break;
+  let k = 0;
+  for (const e of ch.enemies) if (e[4] === 'charge' && k++ % 2) e[4] = 'wait';
+}
+
 // ---------- markets and merchants (shop.js) ----------
 // a chapter with no village gets a market stall on plain ground three steps from where the party starts (found by
 // walking: no cliff of two or more, no wall or water); merchants are met in chapters 3, 7, 11, ...
@@ -851,24 +860,33 @@ for (const [i, ch] of CHAPTERS.entries()) {
 }
 
 // ---------- the waves: every chapter but those to be held gets foes coming in, in batches ----------
-// at turns 3, 5 and 7 (and 9 later in the story), three to six of the chapter's own kinds of foe come in from the
-// map's far edges (the top row, and the sides of its upper half), away from where the party started; after those,
-// more keep coming while the goal stands (battle.js: endlessWave, from ch.waveKinds)
+// the story starts gently: chapters 1-3 one small wave (turn 4), 4-8 two (turns 3 and 6), then three (3, 5, 7) and from
+// chapter 20 four (and 9); three to six foes each from chapter 4 on. They come in from the map's far edges (the top
+// row and the sides of its upper half), away from where the party started; on a road to an exit they are pursuers,
+// from the sides and the bottom corners, never near the way out. After those, more keep coming while the goal stands
+// (battle.js: endlessWave, from ch.waveKinds)
 for (const [i, ch] of CHAPTERS.entries()) {
   if (ch.type === 'survive') continue;
   const n = i + 1, kinds = ch.enemies.filter((e) => !PEOPLE[e[0]] && !(e[5] && e[5].boss));
   if (!kinds.length) continue;
   ch.waveKinds = kinds.map(([cls, , , lv]) => [cls, lv]);
   const MW = ch.map[0].length, MH = ch.map.length, far = (x, y) => Math.min(...ch.slots.map(([sx, sy]) => Math.abs(sx - x) + Math.abs(sy - y)));
-  const edge = [];
-  for (let x = 0; x < MW; x++) edge.push([x, 0]);
-  for (let y = 1; y < MH / 2; y++) edge.push([0, y], [MW - 1, y]);
-  const turns = n >= 20 ? [3, 5, 7, 9] : [3, 5, 7], size = 3 + Math.floor(n / 12);
+  const edge = [], exits = [];
+  ch.map.forEach((r, y) => [...r].forEach((c, x) => { if (c === 'X') exits.push([x, y]); }));
+  if (ch.type === 'escape') {
+    for (let y = 0; y < MH; y++) edge.push([0, y], [MW - 1, y]);
+    for (let x = 1; x < MW - 1; x++) edge.push([x, MH - 1]);
+  } else {
+    for (let x = 0; x < MW; x++) edge.push([x, 0]);
+    for (let y = 1; y < MH / 2; y++) edge.push([0, y], [MW - 1, y]);
+  }
+  const awayFromExit = (x, y) => exits.every(([ex, ey]) => Math.abs(ex - x) + Math.abs(ey - y) >= 6);
+  const turns = n <= 3 ? [4] : n <= 8 ? [3, 6] : n < 20 ? [3, 5, 7] : [3, 5, 7, 9], size = n <= 3 ? 2 : 3 + Math.floor(n / 12);
   turns.forEach((t, w) => {
     const units = [];
     for (let j = 0; j < size; j++) {
       const [cls, , , lv] = kinds[(w * 3 + j) % kinds.length], fly = (CLASSES[cls].skills || []).includes('fly');
-      const spots = edge.filter(([x, y]) => { const T = TERRAIN[ch.map[y][x]]; return (T.cost !== Infinity || (fly && T.fly)) && far(x, y) >= 7 && !units.some((u) => u[1] === x && u[2] === y); });
+      const spots = edge.filter(([x, y]) => { const T = TERRAIN[ch.map[y][x]]; return (T.cost !== Infinity || (fly && T.fly)) && far(x, y) >= (ch.type === 'escape' ? 5 : 7) && awayFromExit(x, y) && !units.some((u) => u[1] === x && u[2] === y); });
       if (!spots.length) continue;
       const [x, y] = spots[(n * 7 + w * 5 + j * 11) % spots.length];
       units.push([cls, x, y, lv, 'charge']);
