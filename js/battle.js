@@ -5,7 +5,7 @@ import { ctx, W, H, T, text, windowBox, bar, canvas } from './gfx.js';
 import { input } from './input.js';
 import { frame, wait, clock, view, pushLayer } from './core.js';
 import { sfx, playMusic } from './audio.js';
-import { renderGround, house } from './tiles.js';
+import { renderGround } from './tiles.js';
 import { atlas } from './assets.js';
 import { ITEMS, CLASSES, STAT_NAMES, PEOPLE } from './data.js';
 import { makeUnit, refreshLook, weaponOf, reach, pathTo, threat, terrain, dist, inRange, forecast, resolve, foeOf, stat, maxHp, expFor, levelUp, canWield, equipWeapon, has, height, setHeights, staffOf, healAmount } from './rules.js';
@@ -108,8 +108,6 @@ function drawGround(ch, r = 0) {
       g.fillStyle = '#3a2412'; g.fillRect(x * T, y * T + 2, T, 2); g.fillRect(x * T, y * T + T - 4, T, 2);
     }
     if (ch0 === 'g') g.drawImage(atlas('misc'), v % 2 ? 704 : 736, 800, 32, 32, x * T, y * T, T, T);
-    // turned, the houses' tall pictures no longer fit their squares: their roofs are shown instead
-    if (r && (ch0 === 'H' || ch0 === 'V')) { const B2 = atlas('base'); g.drawImage(B2, (ch0 === 'V' ? 3 : 1) * T, (ch0 === 'V' ? 10 : 13) * T, T, T, x * T, y * T, T, T); }
     if (ch0 === 'C') { g.drawImage(A, 672, 576, 32, 32, x * T, y * T, T, T); }
     // the way out: a ring of pale light
     if (ch0 === 'X') { g.strokeStyle = 'rgba(160,230,255,0.9)'; g.lineWidth = 2; g.beginPath(); g.ellipse(x * T + 16, y * T + 16, 12, 8, 0, 0, 7); g.stroke(); g.fillStyle = 'rgba(160,230,255,0.25)'; g.fill(); }
@@ -145,6 +143,41 @@ function turnView(q) {
 }
 // a view narrower or shorter than the screen (a turned map) sits in the middle of it
 const margin = () => { const [vw, vh] = viewSize(); return [Math.max(0, (VW - vw) * T / 2), Math.max(0, (VH - vh) * T / 2)]; };
+
+// ---------- houses, from whichever side the view is turned to ----------
+// A house stands on its squares (h.w wide, six deep, its door on the bottom row). Turned, its squares make a
+// different shape on screen, so the house is built again from the tile atlas for that shape: walls toward the
+// viewer, the roof above, and the door and windows only when the door's side faces the viewer.
+const houseCache = new Map();
+function makeHouse(w, h, door) {
+  const id = w + '|' + h + '|' + door;
+  if (houseCache.has(id)) return houseCache.get(id);
+  // four rows of roof; the walls below it (three rows for a deep house, two for a shallow one, whose roof rises
+  // two squares above its squares)
+  const P = h >= 6 ? h : h + 2, walls = P - 3, A = atlas('base'), c = canvas(w * T, P * T), g = c.x;
+  const cc = (x) => (x === 0 ? 0 : x === w - 1 ? 2 : 1), put = (col, row, x, y) => g.drawImage(A, col * T, row * T, T, T, x * T, y * T, T, T);
+  for (let j = 0; j < walls; j++) for (let x = 0; x < w; x++) put(cc(x), 9 + (walls === 3 ? j : j + 1), x, 3 + j);
+  for (let i = 0; i < 4; i++) for (let x = 0; x < w; x++) {
+    const col = cc(x); let row = 12 + i;
+    if (row === 13 && col === 1 && x !== Math.floor(w / 2)) row = 14;
+    if (row === 15 && col === 1) continue;
+    put(col, row, x, i);
+  }
+  if (door != null) { put(3, 9, door, P - 2); put(3, 10, door, P - 1); }
+  for (let x = 1; x < w - 1; x++) if (x !== door && (door == null || (x - door) % 2 === 0 || w <= 5)) put(7, 9, x, P - 2);
+  houseCache.set(id, c);
+  return c;
+}
+// where a house stands on screen (its squares' corners turned), and its picture for that side
+function houseView(h) {
+  const corners = [[h.x, h.y], [h.x + h.w - 1, h.y + 5]].map(([x, y]) => V(x, y));
+  const x0 = Math.min(corners[0][0], corners[1][0]), x1 = Math.max(corners[0][0], corners[1][0]);
+  const y0 = Math.min(corners[0][1], corners[1][1]), y1 = Math.max(corners[0][1], corners[1][1]);
+  // the door: the house's V square, drawn only if it lands on the row facing the viewer
+  let door = null;
+  for (let x = h.x; x < h.x + h.w; x++) for (let y = h.y; y < h.y + 6; y++) if (B.map[y][x] === 'V') { const [dx, dy] = V(x, y); if (dy === y1) door = dx - x0; }
+  return { x0, y1, pic: makeHouse(x1 - x0 + 1, y1 - y0 + 1, door) };
+}
 
 // ---------- camera ----------
 function centerOn(x, y, now = false) {
@@ -196,7 +229,7 @@ function drawBattle() {
   const hAt = (vx, vy) => (vx < 0 || vy < 0 || vx >= vw || vy >= vh ? 0 : height(...M(vx, vy))) * E;
   // what stands on each drawn row, drawn after that row's ground, so a higher row in front hides what is behind it
   const rows = Array.from({ length: vh }, () => []);
-  if (!B.rot) for (const h of B.ch.houses || []) rows[Math.min(vh - 1, h.y + 5)].push({ x: h.x, draw: () => ctx.drawImage(house(h.w), h.x * T, h.y * T - lift(h.x, h.y + 5)) });
+  for (const h of B.ch.houses || []) { const v = houseView(h); rows[Math.min(vh - 1, v.y1)].push({ x: v.x0, draw: () => ctx.drawImage(v.pic, v.x0 * T, (v.y1 + 1) * T - v.pic.height - lift(h.x, h.y + 5)) }); }
   for (const u of alive()) { const [ux, uy] = V(u.px, u.py); rows[Math.max(0, Math.min(vh - 1, Math.round(uy)))].push({ x: ux, draw: () => drawUnit(u) }); }
   for (let vy = 0; vy < vh; vy++) {
     for (let vx = 0; vx < vw; vx++) {
