@@ -186,13 +186,16 @@ export function sideOf(a, d, map, wa = weaponOf(a), wd = weaponOf(d), from = a, 
     + (trait(a, 'slayer') && (d.race === 'demon' || d.race === 'ghost') ? 4 : 0) + (trait(a, 'wyrmbane') && d.race === 'dragon' ? 4 : 0);
   const rk = rankOf(a, wa.type);
   const power = (wa.type === 'magic' ? stat(a, 2) : stat(a, 1)) + wa.mt * (eff ? 2 : 1) + tri + up + bonus + Math.floor(rk / 2);
-  const guard = Math.max(0, (magic ? stat(d, 7) : stat(d, 6)) + (has(d, 'fly') ? 0 : T.def) + (around(d, units, 'guardian', true, true) ? 2 : 0) - (trait(a, 'pierce') ? 2 : 0));
+  const guard0 = Math.max(0, (magic ? stat(d, 7) : stat(d, 6)) + (has(d, 'fly') ? 0 : T.def) + (around(d, units, 'guardian', true, true) ? 2 : 0) - (trait(a, 'pierce') ? 2 : 0));
+  // 破甲 (daggers, the rapier): a share of the guard ignored
+  const guard = guard0 - Math.floor(guard0 * (wa.pen || 0));
   const hit = wa.hit + stat(a, 3) * 2 + Math.floor(stat(a, 5) / 2) + tri * 15 + up * 10 - (around(a, units, 'terror', false) ? 15 : 0)
     + rk * 3 + (trait(a, 'sharp') ? 15 : 0) + (trait(a, 'focus') && full(a) ? 10 : 0) + (trait(a, 'heights') && up > 0 ? 10 : 0) + (around(a, units, 'rally', true, true) ? 10 : 0);
   const avo = attackSpeed(d, wd) * 2 + stat(d, 5) + (has(d, 'fly') ? 0 : T.avo) + gearAvo(d) + (around(d, units, 'aura', true) ? 15 : 0)
     + (trait(d, 'evasive') ? 15 : 0) + (trait(d, 'focus') && full(d) ? 10 : 0) + (trait(d, 'forester') && tileAt(map, at.x, at.y) === 'f' ? 10 : 0) - (around(d, units, 'menace', false, true) ? 10 : 0);
   return {
-    dmg: Math.max(0, power - guard), pow: power, grd: guard, hitRaw: hit - avo, magic, hit: Math.max(0, Math.min(100, hit - avo)),
+    // a blow that lands always does something: a fifth of its might at the least
+    dmg: Math.max(Math.floor(power / 5), power - guard), pow: power, grd: guard, hitRaw: hit - avo, magic, hit: Math.max(0, Math.min(100, hit - avo)),
     crit: Math.max(0, Math.min(100, (wa.crit || 0) + Math.floor(stat(a, 3) / 2) - stat(d, 5) + (trait(a, 'keen') ? 15 : 0))),
     twice: attackSpeed(a, wa) >= attackSpeed(d, wd) + (trait(a, 'quick') ? 3 : 4), tri, eff, up,
   };
@@ -206,7 +209,7 @@ export function forecast(a, d, map, from, units = null) {
 // (the hit roll is the average of two, as in the classic games: good odds land more than they say, poor ones less)
 // art: the art the attacker uses on its first blow (paid for by the caller). A soldier of the player's side may
 // spark an art they do not know yet (then and there, for free) or a guard when struck.
-export const artDamage = (s, art) => Math.max(0, Math.round(s.pow * art.mult) - (art.pierce ? 0 : s.grd));
+export const artDamage = (s, art) => { const p = Math.round(s.pow * art.mult); return Math.max(Math.floor(p / 5), p - (art.pierce ? 0 : s.grd)); };
 export function sparkChance(u, foe) { return Math.max(0.03, Math.min(0.22, 0.07 + (foe.lv - u.lv) * 0.012 + (foe.boss ? 0.06 : 0))); }
 export function resolve(a, d, map, from, units = null, art = null, rnd = Math.random) {
   const { A, D } = forecast(a, d, map, from, units), seq = [], hp = { a: a.hp, d: d.hp };
