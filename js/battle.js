@@ -14,6 +14,7 @@ import { talk, menu, banner, notice } from './ui.js';
 import { equipScreen, statusScreen } from './equip.js';
 import { storyRecap, peopleBook } from './codex.js';
 import { slotScreen } from './saves.js';
+import { CHAPTERS } from './story.js';
 
 const VW = Math.floor(W / T), VH = Math.floor(H / T), E = 10;   // E: pixels a level of height lifts the ground
 const key = (x, y) => x + ',' + y;
@@ -617,8 +618,15 @@ function moveCursor() {
   }
 }
 async function mapMenu() {
-  const i = await menu([{ label: '部隊一覽' }, { label: '作戰目標' }, { label: '劇情回顧' }, { label: '人物介紹' }, { label: '結束回合' }, { label: '存檔' }], W - 120, 40);
+  const i = await menu([{ label: '部隊一覽' }, { label: '作戰目標' }, { label: '劇情回顧' }, { label: '人物介紹' }, { label: '結束回合' }, { label: '存檔' }, { label: '讀取存檔' }], W - 120, 40);
   if (i === 5) { if (B.lore) await slotScreen('save', { ...B.lore, battle: snapshot() }); return null; }
+  // loading leaves this battle at once; main.js takes the file read from B.loaded
+  if (i === 6) {
+    const s = await slotScreen('load');
+    if (!s) return null;
+    if (s.ch >= CHAPTERS.length) { await notice(['這個檔案已經通關了。', '請選擇其他檔案。']); return null; }
+    B.loaded = s; B.over = 'load'; return 'end';
+  }
   if (i === 0) { await unitList(); return null; }
   if (i === 1) { await notice([B.ch.title, '目標：' + B.ch.goal, '敗北條件：凱爾陣亡', '第 ' + B.turn + ' 回合']); return null; }
   if (i === 2) { await storyRecap(B.lore ? B.lore.ch : 0); return null; }

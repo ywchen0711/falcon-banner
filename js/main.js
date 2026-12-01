@@ -137,10 +137,20 @@ const peopleOf = (state) => state.party.map((p) => ({ id: p.id, lv: p.saved ? p.
 async function fightIt(state, ch, B, resume = false) {
   const result = await runBattle(resume);
   stopMusic(0.4);
+  if (result === 'load') { (await fade(true))(); return { load: B.loaded }; }
   if (result === 'lose') {
     await wait(0.5);
-    await notice(['GAME OVER', '凱爾倒下了……', '按 Z 重新挑戰這一章']);
-    return 'retry';
+    await notice(['GAME OVER', '凱爾倒下了……']);
+    // try the chapter again, or go back to a saved file
+    for (;;) {
+      const i = await menu([{ label: '重新挑戰' }, { label: '讀取存檔' }], W / 2 - 60, 150, { w: 120, cancel: false });
+      if (i === 0) return 'retry';
+      const s = await slotScreen('load');
+      if (!s) continue;
+      if (s.ch >= CHAPTERS.length) { await notice(['這個檔案已經通關了。', '請選擇其他檔案。']); continue; }
+      (await fade(true))();
+      return { load: s };
+    }
   }
   playMusic('victory');
   await notice(['勝利！', ch.goal + '　達成']);
@@ -218,6 +228,7 @@ function testState(n) {
       const r = await chapter(state);
       // (the party only changes when a chapter is won, so a retry starts from the same state)
       if (r === 'retry') continue;
+      if (r && r.load) { state = r.load; continue; }
       if (r === 'end') break;
     }
     view.layers.length = 0;
