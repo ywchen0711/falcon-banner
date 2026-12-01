@@ -72,7 +72,7 @@ async function title() {
   await frame();
   const saved = latest();
   const opts = [{ label: '新遊戲', id: 'new' }];
-  if (saved && saved.ch < CHAPTERS.length) opts.push({ label: '繼續　' + CHAPTERS[saved.ch].title.split('　')[0] + (saved.battle ? '（戰鬥中）' : ''), id: 'go' });
+  if (saved && saved.ch < CHAPTERS.length) opts.push({ label: '繼續　' + CHAPTERS[saved.ch].title.split('　')[0] + (saved.battle ? '（戰鬥中）' : saved.atPrep ? '（出擊準備）' : ''), id: 'go' });
   if (saved) opts.push({ label: '讀取存檔', id: 'load' });
   if (saved && saved.ch > 0) opts.push({ label: '劇情回顧', id: 'story' }, { label: '人物介紹', id: 'people' });
   let i, state = null;
@@ -94,8 +94,9 @@ async function title() {
 async function chapter(state) {
   const ch = CHAPTERS[state.ch];
   for (const id of ch.join || []) join(state, id);
-  // a copy of the wagon, so a lost battle leaves the saved one as it was
-  const supply = [...state.supply, ...ch.supply].map((it) => (typeof it === 'string' ? { id: it, uses: ITEMS[it].uses } : { ...it }));
+  // a copy of the wagon, so a lost battle leaves the saved one as it was (the chapter's gifts are in it already when
+  // the file was saved during the preparations: giftsFor)
+  const supply = [...state.supply, ...(state.giftsFor === state.ch ? [] : ch.supply)].map((it) => (typeof it === 'string' ? { id: it, uses: ITEMS[it].uses } : { ...it }));
   // (the purse too is a copy: what a lost battle spent comes back)
   let B = setupBattle(ch, deployed(state), supply, JSON.parse(JSON.stringify(econOf(state))));
   B.lore = state;
@@ -108,22 +109,29 @@ async function chapter(state) {
   }
   if (SKIP) return fightIt(state, ch, B);
   playMusic(ch.music[0]);
-  const black = pushLayer(() => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); });
-  await talk(ch.intro, B.units);
-  black();
-  await fade(false, 0.6);
-  const k = B.units.find((u) => u.id === 'kael'); centerOn(k.x, k.y, true);
-  await chapterCard(ch);
-  await talk(ch.opening, B.units);
-  // the rules of positioning, once
-  if (!state.toldTactics) { state.toldTactics = true; await notice(['戰術說明', ...TACTICS]); }
-  // a merchant caught on the field cries out
-  const m = B.units.find((u) => u.side === 'npc');
-  if (m) { centerOn(m.x, m.y); await talk([['@', m.name, '救命啊！我只是個路過的商人！'], ['@', m.name, '誰能護我到戰鬥結束，我的貨全都便宜賣！（站在旁邊可以「交易」）']], B.units); centerOn(k.x, k.y); }
+  const k = B.units.find((u) => u.id === 'kael');
+  // a file saved during the preparations opens on them again; otherwise the chapter's story first
+  if (state.atPrep) {
+    delete state.atPrep;
+    centerOn(k.x, k.y, true); await fade(false, 0.5);
+  } else {
+    const black = pushLayer(() => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); });
+    await talk(ch.intro, B.units);
+    black();
+    await fade(false, 0.6);
+    centerOn(k.x, k.y, true);
+    await chapterCard(ch);
+    await talk(ch.opening, B.units);
+    // the rules of positioning, once
+    if (!state.toldTactics) { state.toldTactics = true; await notice(['戰術說明', ...TACTICS]); }
+    // a merchant caught on the field cries out
+    const m = B.units.find((u) => u.side === 'npc');
+    if (m) { centerOn(m.x, m.y); await talk([['@', m.name, '救命啊！我只是個路過的商人！'], ['@', m.name, '誰能護我到戰鬥結束，我的貨全都便宜賣！（站在旁邊可以「交易」）']], B.units); centerOn(k.x, k.y); }
+  }
   // preparations: the paper doll
   for (;;) {
     const many = state.party.length > ch.slots.length;
-    const opts = [{ label: '開始戰鬥', id: 'go' }, ...(many ? [{ label: '選擇出擊', id: 'deploy' }] : []), { label: '整理裝備', id: 'gear' }, ...(state.ch >= 1 ? [{ label: '隨軍商隊', id: 'shop' }] : []), { label: '劇情回顧', id: 'story' }, { label: '人物介紹', id: 'people' }, { label: '作戰目標', id: 'goal' }];
+    const opts = [{ label: '開始戰鬥', id: 'go' }, ...(many ? [{ label: '選擇出擊', id: 'deploy' }] : []), { label: '整理裝備', id: 'gear' }, ...(state.ch >= 1 ? [{ label: '隨軍商隊', id: 'shop' }] : []), { label: '劇情回顧', id: 'story' }, { label: '人物介紹', id: 'people' }, { label: '作戰目標', id: 'goal' }, { label: '存檔', id: 'save' }, { label: '讀取存檔', id: 'load' }];
     const i = await menu(opts, W / 2 - 60, 80, { w: 120, title: '出擊準備', cancel: false }), id = opts[i].id;
     if (id === 'go') break;
     if (id === 'deploy') {
@@ -134,6 +142,12 @@ async function chapter(state) {
       const k2 = B.units.find((u) => u.id === 'kael'); centerOn(k2.x, k2.y, true);
     }
     if (id === 'gear') await equipScreen(B.units.filter((u) => u.side === 'player'), B, 0);
+    if (id === 'save') { const s = prepState(state, B); await slotScreen('save', s); if (s.slot) state.slot = s.slot; }
+    if (id === 'load') {
+      const s = await slotScreen('load');
+      if (s && s.ch >= CHAPTERS.length) await notice(['這個檔案已經通關了。', '請選擇其他檔案。']);
+      else if (s) { stopMusic(0.4); (await fade(true))(); return { load: s }; }
+    }
     if (id === 'shop') {
       if (!state.metCaravan) { state.metCaravan = true; await talk(CARAVAN, B.units); }
       const ours = B.units.filter((u) => u.side === 'player');
@@ -154,6 +168,16 @@ const CARAVAN = [
   ['jinling', '不過啊，七族都記仇。殺多了哪一族的人，那一族的工匠就會漲價，甚至不賣你；交上朋友的話，連傳家的寶貝都肯拿出來。'],
   ['kael', '……我記住了。'],
 ];
+// the file saved during the preparations: the party as dressed now, the wagon with the chapter's gifts in it, the purse
+function prepState(state, B) {
+  const s = JSON.parse(JSON.stringify(state));
+  delete s.battle;
+  for (const u of B.units.filter((v) => v.side === 'player' && v.id)) { const p = s.party.find((q) => q.id === u.id); if (p) p.saved = saveUnit(u); }
+  s.supply = B.supply.map((it) => ({ ...it })); s.giftsFor = s.ch;
+  s.econ = JSON.parse(JSON.stringify(B.econ));
+  s.atPrep = true;
+  return s;
+}
 const peopleOf = (state) => state.party.map((p) => ({ id: p.id, lv: p.saved ? p.saved.lv : PEOPLE[p.id].lv }));
 async function fightIt(state, ch, B, resume = false) {
   const result = await runBattle(resume);

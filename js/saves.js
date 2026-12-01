@@ -36,7 +36,7 @@ function describe(s) {
   if (!s) return ['（空白）', ''];
   const ch = CHAPTERS[Math.min(s.ch, CHAPTERS.length - 1)], k = (s.party || []).find((p) => p.id === 'kael');
   const lv = k && k.saved ? '凱爾 Lv ' + k.saved.lv : '';
-  const where = s.ch >= CHAPTERS.length ? '全劇終' : ch.title + (s.battle ? '　戰鬥中 第 ' + s.battle.turn + ' 回合' : '');
+  const where = s.ch >= CHAPTERS.length ? '全劇終' : ch.title + (s.battle ? '　戰鬥中 第 ' + s.battle.turn + ' 回合' : s.atPrep ? '　出擊準備' : '');
   const d = new Date(s.when || 0), when = s.when ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
   return [where, [lv, when].filter(Boolean).join('　')];
 }
