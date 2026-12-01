@@ -4,9 +4,9 @@ import { ctx, W, H, text, textW, windowBox, bar, HAND } from './gfx.js';
 import { input } from './input.js';
 import { frame, clock, pushLayer } from './core.js';
 import { sfx } from './audio.js';
-import { ITEMS, CLASSES, STAT_NAMES, RACES, SKILLS } from './data.js';
+import { ITEMS, CLASSES, STAT_NAMES, RACES, SKILLS, TRAITS } from './data.js';
 import { makeDoll, drawDoll, DIRS, FRAMES, portrait } from './doll.js';
-import { lookOf, refreshLook, weaponOf, canWield, stat, maxHp, equipWeapon, skillsOf } from './rules.js';
+import { lookOf, refreshLook, weaponOf, canWield, stat, maxHp, equipWeapon, skillsOf, mov } from './rules.js';
 import { wrap } from './ui.js';
 
 const SLOTS = [['weapon', '武器'], ['armor', '防具'], ['helm', '頭部'], ['acc', '飾品']];
@@ -176,7 +176,9 @@ export async function statusScreen(u) {
       const cx = 176 + (i % 2) * 150, cy = 56 + Math.floor(i / 2) * 18, v = stat(u, i + 1);
       text(n, cx, cy, '#c0c8e0'); text(String(v), cx + 74, cy, '#fff', { align: 'right' }); bar(cx + 80, cy + 4, 50, v, 30, '#7ab0ff');
     });
-    text('移動', 176, 128, '#c0c8e0'); text(String(CLASSES[u.cls].mov), 250, 128, '#fff', { align: 'right' });
+    text('移動', 176, 128, '#c0c8e0'); text(String(mov(u)), 250, 128, '#fff', { align: 'right' });
+    // the two traits
+    text('特性', 274, 128, '#ffe8a8'); text((u.traits || []).map((t) => TRAITS[t].name).join('・'), 310, 128, '#ffd070');
     power(u).slice(0, 4).forEach(([n, v], i) => { text(n, 176 + i * 70, 148, '#ffe8a8'); text(String(v), 176 + i * 70 + 56, 148, '#fff', { align: 'right' }); });
     // the special abilities, each with what it does
     const sk = skillsOf(u);
@@ -187,8 +189,9 @@ export async function statusScreen(u) {
     windowBox(8, 222, W - 16, H - 230);
     text('物品', 20, 230, '#ffe8a8');
     u.items.forEach((it, i) => { const I = ITEMS[it.id]; text(I.name + (it.uses != null ? ' ×' + it.uses : ''), 20 + (i % 3) * 150, 248 + Math.floor(i / 3) * 18, '#fff'); });
-    text('裝備：' + ['armor', 'helm', 'acc'].map((k) => (u.gear[k] ? ITEMS[u.gear[k]].name : '')).filter(Boolean).join('、'), 20, 284, '#c0c8e0');
-    text('Ａ／Ｂ：返回', W - 20, H - 22, '#808898', { align: 'right' });
+    text('裝備：' + ['armor', 'helm', 'acc'].map((k) => (u.gear[k] ? ITEMS[u.gear[k]].name : '')).filter(Boolean).join('、'), W - 20, 230, '#c0c8e0', { align: 'right' });
+    (u.traits || []).forEach((t, n) => text(TRAITS[t].name + '：' + TRAITS[t].desc, 20, 284 + n * 14, '#d8c080'));
+
   });
   await frame();
   while (!input.pressed('a') && !input.pressed('b') && !input.pressed('menu')) await frame();

@@ -269,3 +269,46 @@ export const GENERICS = {
   assassin: { race: 'human', stats: [18, 5, 0, 7, 9, 2, 2, 1], looks: MEN.map((m) => [...m, 'vest_m_black', 'pants_m_black', 'shoes_m_black']), items: ['steelDagger'], gear: () => ({ helm: 'cap' }) },
   seraph: { race: 'celestial', body: 'f', stats: [18, 1, 6, 5, 6, 4, 2, 7], looks: [['wings_white', 'body_female_light', 'head_f_light_green', 'hair_long_platinum', 'robe_f_white', 'shoes_f_black']], items: ['holy'], gear: () => ({ helm: 'tiara' }) },
 };
+
+// ---------- traits: two for every soldier ----------
+// named people have their own two; the rank and file get two at random (from GENERIC_TRAITS)
+export const TRAITS = {
+  might: { name: '剛力', desc: '力量 +3。' },
+  wisdom: { name: '睿智', desc: '魔力 +3。' },
+  sharp: { name: '精準', desc: '命中 +15。' },
+  gale: { name: '疾風', desc: '速度 +3。' },
+  wall: { name: '鐵壁', desc: '守備 +3。' },
+  ward: { name: '靈盾', desc: '魔防 +3。' },
+  fortune: { name: '強運', desc: '幸運 +5。' },
+  sturdy: { name: '健壯', desc: '最大 HP +6。' },
+  swift: { name: '飛毛腿', desc: '移動 +1。' },
+  keen: { name: '必殺', desc: '必殺率 +15。' },
+  evasive: { name: '閃避', desc: '迴避 +15。' },
+  desperate: { name: '背水', desc: 'HP 在一半以下時，傷害 +3。' },
+  bold: { name: '先手', desc: '主動攻擊時，傷害 +2。' },
+  riposte: { name: '迎擊', desc: '被攻擊時，傷害 +2。' },
+  focus: { name: '專注', desc: 'HP 全滿時，命中與迴避 +10。' },
+  heights: { name: '高地專精', desc: '從高處攻擊時，命中再 +10。' },
+  forester: { name: '森林行者', desc: '森林的移動消耗為 1，在森林中迴避再 +10。' },
+  resolve: { name: '不屈', desc: '受到致命傷害時，有兩成機率以 1 HP 撐住。' },
+  siphon: { name: '吸收', desc: '造成傷害時，回復 3 HP。' },
+  quick: { name: '連擊', desc: '速度比對手快 3 就能追擊（原本要 4）。' },
+  pierce: { name: '重擊', desc: '攻擊時無視對手 2 點守備與魔防。' },
+  guardian: { name: '護衛', desc: '相鄰的同伴守備與魔防 +2。' },
+  rally: { name: '鼓舞', desc: '相鄰的同伴命中 +10。' },
+  menace: { name: '威嚇', desc: '相鄰的敵人迴避 -10。' },
+  mercy: { name: '慈悲', desc: '治癒量 +5。' },
+  mend: { name: '再生', desc: '每回合開始時回復 3 HP。' },
+  slayer: { name: '剋魔', desc: '對魔族與鬼族傷害 +4。' },
+  wyrmbane: { name: '屠龍', desc: '對龍族傷害 +4。' },
+};
+export const GENERIC_TRAITS = ['might', 'wisdom', 'sharp', 'gale', 'wall', 'ward', 'fortune', 'sturdy', 'keen', 'evasive', 'desperate', 'bold', 'riposte', 'focus', 'heights', 'forester', 'resolve', 'siphon', 'quick', 'pierce', 'menace', 'mend'];
+const TRAITS_OF = {
+  kael: ['resolve', 'rally'], lise: ['sharp', 'heights'], barton: ['wall', 'guardian'], nora: ['wisdom', 'focus'], tak: ['swift', 'evasive'],
+  glen: ['might', 'desperate'], alice: ['mercy', 'fortune'], kiba: ['riposte', 'forester'], hizuki: ['gale', 'keen'], xuanxiao: ['quick', 'focus'],
+  vlad: ['siphon', 'ward'], mei: ['desperate', 'quick'], ruri: ['mercy', 'mend'], aolin: ['bold', 'sturdy'], fiona: ['rally', 'evasive'],
+  ishia: ['ward', 'mercy'], seigen: ['heights', 'keen'], lilith: ['wisdom', 'pierce'], zeros: ['might', 'siphon'],
+  grak: ['might', 'desperate'], locke: ['bold', 'wall'], hakuya: ['sturdy', 'menace'], wuchang: ['siphon', 'resolve'], chiyan: ['sturdy', 'bold'],
+  mord: ['wall', 'riposte'], leijun: ['sharp', 'rally'], matisse: ['wisdom', 'siphon'], victor: ['resolve', 'pierce'],
+};
+for (const [id, t] of Object.entries(TRAITS_OF)) PEOPLE[id].traits = t;

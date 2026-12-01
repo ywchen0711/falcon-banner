@@ -7,7 +7,7 @@ import { playMusic, sfx, stopMusic } from './audio.js';
 import { ITEMS, PEOPLE } from './data.js';
 import { CHAPTERS } from './story.js';
 import { setupBattle, runBattle, battle, centerOn } from './battle.js';
-import { saveUnit, makeUnit, levelUp } from './rules.js';
+import { saveUnit, makeUnit, growTo } from './rules.js';
 import { talk, menu, notice } from './ui.js';
 import { storyRecap, peopleBook } from './codex.js';
 import { equipScreen } from './equip.js';
@@ -30,7 +30,7 @@ function join(state, id) {
   if (state.party.some((p) => p.id === id)) return;
   const lvs = state.party.filter((p) => p.saved).map((p) => p.saved.lv), avg = lvs.length ? Math.round(lvs.reduce((a, b) => a + b, 0) / lvs.length) : 0;
   const u = makeUnit(id, 'player', 0, 0);
-  while (u.lv < avg - 1) levelUp(u, () => 0.5);
+  growTo(u, avg - 1);
   state.party.push({ id, saved: lvs.length ? saveUnit(u) : null });
 }
 // who goes into a battle with more friends than places: Kael always, the rest picked (the latest picks kept)
@@ -193,7 +193,7 @@ function testState(n) {
   for (let i = 0; i < n; i++) { for (const id of CHAPTERS[i].join || []) join(s, id); for (const id of (CHAPTERS[i].after || {}).join || []) join(s, id); }
   for (const p of s.party) {
     const u = makeUnit(p.id, 'player', 0, 0);
-    while (u.lv < n * 2 + 2) levelUp(u, () => 0.45);
+    growTo(u, Math.round(2 + n * 0.85));
     for (let i = 0; i < n; i++) { const A = CHAPTERS[i].after || {}; for (const sk of (A.skills || {})[p.id] || []) u.skills.push(sk); for (const it of (A.items || {})[p.id] || []) u.items.push({ id: it }); }
     p.saved = saveUnit(u);
   }

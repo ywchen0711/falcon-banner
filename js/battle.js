@@ -7,8 +7,8 @@ import { frame, wait, clock, view, pushLayer } from './core.js';
 import { sfx, playMusic } from './audio.js';
 import { renderGround } from './tiles.js';
 import { atlas } from './assets.js';
-import { ITEMS, CLASSES, STAT_NAMES, PEOPLE } from './data.js';
-import { makeUnit, refreshLook, weaponOf, reach, pathTo, threat, terrain, dist, inRange, forecast, resolve, foeOf, stat, maxHp, expFor, levelUp, canWield, equipWeapon, has, height, setHeights, staffOf, healAmount } from './rules.js';
+import { ITEMS, CLASSES, STAT_NAMES, PEOPLE, TRAITS } from './data.js';
+import { trait, makeUnit, refreshLook, weaponOf, reach, pathTo, threat, terrain, dist, inRange, forecast, resolve, foeOf, stat, maxHp, expFor, levelUp, canWield, equipWeapon, has, height, setHeights, staffOf, healAmount } from './rules.js';
 import { drawDoll, DIRS, FRAMES, portrait } from './doll.js';
 import { talk, menu, banner, notice } from './ui.js';
 import { equipScreen, statusScreen } from './equip.js';
@@ -309,6 +309,8 @@ function hud() {
     text(u.name, px + 46, py + 6, u.side === 'enemy' ? '#ffa0a0' : '#c8dcff');
     text('HP ' + u.hp + '/' + maxHp(u), px + 46, py + 22);
     bar(px + 46, py + 38, 72, u.hp, maxHp(u));
+    // the two traits, under the panel
+    windowBox(px, py + 48, 128, 22); text(u.traits.map((t) => TRAITS[t].name).join('・'), px + 64, py + 52, '#ffd070', { align: 'center' });
   }
   const t = terrain(B.map, c.x, c.y), h = height(c.x, c.y);
   windowBox(px, H - 58, 80, 54);
@@ -452,6 +454,7 @@ export async function fight(a, d) {
           pop(def, String(s.dmg), s.dmg ? '#ffffff' : '#a0a0a0', s.crit);
           if (s.heal) { att.hp = s.self; setTimeout(() => pop(att, '+' + s.heal, '#c080ff'), 250); }
           if (s.stun) { def.stun = true; setTimeout(() => pop(def, '魅惑！', '#ff90e0', true), 350); }
+          if (s.held) { def.heldOnce = true; setTimeout(() => pop(def, '不屈！', '#ffd040', true), 350); }
           dealt[s.who] = true;
         } else {
           sfx('miss'); pop(def, 'MISS', '#a0d0ff');
@@ -535,7 +538,8 @@ function clearMarks() { B.move = B.atk = B.mark = B.heal = B.path = null; B.sel 
 // at the start of a side's turn: the dragon's blood heals, and the stunned lose this turn
 async function startOfTurn(side) {
   for (const u of alive().filter((v) => v.side === side)) {
-    if (has(u, 'regen') && u.hp < maxHp(u)) { const h = Math.max(1, Math.floor(maxHp(u) * 0.1)); u.hp = Math.min(maxHp(u), u.hp + h); pop(u, '+' + h, '#80ff90'); }
+    const h = (has(u, 'regen') ? Math.max(1, Math.floor(maxHp(u) * 0.1)) : 0) + (trait(u, 'mend') ? 3 : 0);
+    if (h && u.hp < maxHp(u)) { const g = Math.min(h, maxHp(u) - u.hp); u.hp += g; pop(u, '+' + g, '#80ff90'); }
     if (u.stun) { u.stunNow = true; u.stun = false; }
   }
 }

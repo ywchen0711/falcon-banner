@@ -1,5 +1,5 @@
 // The rules of a fight: what a soldier can do with what they carry, where they can go, and how blows land.
-import { CLASSES, ITEMS, BEATS, TERRAIN, PEOPLE, GENERICS } from './data.js';
+import { CLASSES, ITEMS, BEATS, TERRAIN, PEOPLE, GENERICS, GENERIC_TRAITS } from './data.js';
 import { makeDoll } from './doll.js';
 
 let uid = 0;
@@ -18,18 +18,23 @@ export function makeUnit(who, side, x, y, lv, ai, saved = null, extra = null) {
     uid: ++uid, id: PEOPLE[who] ? who : null, name: P.name, race: P.race, cls: P.cls, lv: P.lv || lv, exp: 0, body: P.body, side, x, y, ai: ai || null,
     stats: P.stats.slice(), base: P.base, items: P.items.map((id) => ({ id, uses: ITEMS[id].uses })), gear: { ...P.gear }, boss: !!P.boss && side === 'enemy',
     skills: (P.skills || []).slice(), ghost: !!P.ghost, dir: side === 'player' ? 3 : 1, acted: false,
+    traits: (P.traits || randomTraits(uid)).slice(),
   };
   // a named foe met later stronger than their sheet: grown to the chapter's level
-  if (PEOPLE[who] && side === 'enemy' && lv && lv > P.lv) for (let l = P.lv; l < lv; l++) levelUp(u, () => 0.5);
+  if (PEOPLE[who] && side === 'enemy' && lv && lv > P.lv) growTo(u, lv);
   if (extra && extra.items) u.items = extra.items.map((id) => ({ id, uses: ITEMS[id].uses }));
   if (saved) Object.assign(u, { lv: saved.lv, exp: saved.exp, stats: saved.stats.slice(), items: saved.items.map((i) => ({ ...i })), gear: { ...saved.gear }, skills: saved.skills.slice() });
+  if (saved && saved.traits) u.traits = saved.traits.slice();
   if (extra && extra.hp) u.stats[0] += extra.hp;
   u.yields = !!P.yields;
-  u.hp = u.stats[0];
+  u.hp = maxHp(u);
   return u;
 }
 // what is kept of a soldier between chapters
-export const saveUnit = (u) => ({ id: u.id, lv: u.lv, exp: u.exp, stats: u.stats.slice(), items: u.items.map((i) => ({ ...i })), gear: { ...u.gear }, skills: u.skills.slice() });
+export const saveUnit = (u) => ({ id: u.id, lv: u.lv, exp: u.exp, stats: u.stats.slice(), items: u.items.map((i) => ({ ...i })), gear: { ...u.gear }, skills: u.skills.slice(), traits: u.traits.slice() });
+// two traits for a plain soldier, the same ones every time for the same number
+function randomTraits(n) { const a = GENERIC_TRAITS[(n * 7) % GENERIC_TRAITS.length]; let b = GENERIC_TRAITS[(n * 13 + 5) % GENERIC_TRAITS.length]; if (b === a) b = GENERIC_TRAITS[(n * 13 + 6) % GENERIC_TRAITS.length]; return [a, b]; }
+export const trait = (u, t) => !!u.traits && u.traits.includes(t);
 
 // ---------- abilities ----------
 export const has = (u, s) => u.skills.includes(s) || (CLASSES[u.cls].skills || []).includes(s);
@@ -73,12 +78,16 @@ export function stat(u, i) {
     for (const [k, si] of Object.entries(GEAR_STAT)) if (g[k] && si === i) v += g[k];
     if (i === 4 && g.spd) v -= g.spd;
   }
+  // traits that add to a stat
+  const TS = { 1: 'might', 2: 'wisdom', 4: 'gale', 6: 'wall', 7: 'ward' };
+  if (TS[i] && trait(u, TS[i])) v += 3;
+  if (i === 5 && trait(u, 'fortune')) v += 5;
   // the dragon's soul wakes when they are hurt
-  if (has(u, 'dragonsoul') && u.hp * 2 <= u.stats[0] && (i === 1 || i === 6)) v += 4;
+  if (has(u, 'dragonsoul') && u.hp * 2 <= maxHp(u) && (i === 1 || i === 6)) v += 4;
   return Math.max(0, v);
 }
-export const mov = (u) => CLASSES[u.cls].mov;
-export const maxHp = (u) => u.stats[0];
+export const mov = (u) => CLASSES[u.cls].mov + (trait(u, 'swift') ? 1 : 0);
+export const maxHp = (u) => u.stats[0] + (trait(u, 'sturdy') ? 6 : 0);
 const gearAvo = (u) => ['armor', 'helm', 'acc'].reduce((s, k) => s + ((u.gear[k] && ITEMS[u.gear[k]].avo) || 0), 0);
 
 // ---------- the map: ground and height ----------
@@ -95,6 +104,7 @@ export function stepCost(u, map, x0, y0, x1, y1) {
   if (flies(u)) return t.cost === Infinity && !t.fly ? Infinity : 1;
   if (t.cost === Infinity) return Infinity;
   const up = height(x1, y1) - height(x0, y0);
+  if (tileAt(map, x1, y1) === 'f' && trait(u, 'forester') && Math.abs(up) < 2) return 1 + (up > 0 ? 1 : 0);
   if (Math.abs(up) >= 2) return Infinity;
   return t.cost + (up > 0 ? 1 : 0);
 }
@@ -148,27 +158,33 @@ const triangle = (wa, wd) => (!wa || !wd ? 0 : BEATS[wa.type] === wd.type ? 1 : 
 const attackSpeed = (u, w) => stat(u, 4) - Math.max(0, (w ? w.wt : 0) - stat(u, 1));
 const effective = (w, d) => !!w.eff && (w.eff.includes(d.race) || (w.eff.includes('fly') && has(d, 'fly')));
 // friends standing next to a soldier who lend them something (神佑: avoid), foes who take something (威壓: hit)
-function around(u, units, skill, friend) { return (units || []).some((o) => !o.dead && o !== u && dist(o, u) === 1 && has(o, skill) && (friend ? !foeOf(o, u) : foeOf(o, u))); }
+function around(u, units, skill, friend, byTrait = false) { return (units || []).some((o) => !o.dead && o !== u && dist(o, u) === 1 && (byTrait ? trait(o, skill) : has(o, skill)) && (friend ? !foeOf(o, u) : foeOf(o, u))); }
 // what one side would do to the other: damage, hit, crit, whether it strikes twice, whether it can strike at all
-export function sideOf(a, d, map, wa = weaponOf(a), wd = weaponOf(d), from = a, at = d, units = null) {
+// init: whether a is the one who attacks (for 先手 and 迎擊)
+export function sideOf(a, d, map, wa = weaponOf(a), wd = weaponOf(d), from = a, at = d, units = null, init = true) {
   if (!wa || !inRange(wa, from, at)) return null;
   const tri = triangle(wa, wd), magic = wa.type === 'magic' || wa.type === 'breath', T = terrain(map, at.x, at.y);
   // the higher side fights better: a level up is +1 might and +10 hit (two levels: +2 and +20); the lower, the reverse
   const up = Math.max(-2, Math.min(2, height(from.x, from.y) - height(at.x, at.y)));
   const eff = effective(wa, d);
-  const power = (wa.type === 'magic' ? stat(a, 2) : stat(a, 1)) + wa.mt * (eff ? 2 : 1) + tri + up;
-  const guard = (magic ? stat(d, 7) : stat(d, 6)) + (has(d, 'fly') ? 0 : T.def);
-  const hit = wa.hit + stat(a, 3) * 2 + Math.floor(stat(a, 5) / 2) + tri * 15 + up * 10 - (around(a, units, 'terror', false) ? 15 : 0);
-  const avo = attackSpeed(d, wd) * 2 + stat(d, 5) + (has(d, 'fly') ? 0 : T.avo) + gearAvo(d) + (around(d, units, 'aura', true) ? 15 : 0);
+  const full = (u) => u.hp >= maxHp(u), hurt = (u) => u.hp * 2 <= maxHp(u);
+  const bonus = (trait(a, 'desperate') && hurt(a) ? 3 : 0) + (trait(a, 'bold') && init ? 2 : 0) + (trait(a, 'riposte') && !init ? 2 : 0)
+    + (trait(a, 'slayer') && (d.race === 'demon' || d.race === 'ghost') ? 4 : 0) + (trait(a, 'wyrmbane') && d.race === 'dragon' ? 4 : 0);
+  const power = (wa.type === 'magic' ? stat(a, 2) : stat(a, 1)) + wa.mt * (eff ? 2 : 1) + tri + up + bonus;
+  const guard = Math.max(0, (magic ? stat(d, 7) : stat(d, 6)) + (has(d, 'fly') ? 0 : T.def) + (around(d, units, 'guardian', true, true) ? 2 : 0) - (trait(a, 'pierce') ? 2 : 0));
+  const hit = wa.hit + stat(a, 3) * 2 + Math.floor(stat(a, 5) / 2) + tri * 15 + up * 10 - (around(a, units, 'terror', false) ? 15 : 0)
+    + (trait(a, 'sharp') ? 15 : 0) + (trait(a, 'focus') && full(a) ? 10 : 0) + (trait(a, 'heights') && up > 0 ? 10 : 0) + (around(a, units, 'rally', true, true) ? 10 : 0);
+  const avo = attackSpeed(d, wd) * 2 + stat(d, 5) + (has(d, 'fly') ? 0 : T.avo) + gearAvo(d) + (around(d, units, 'aura', true) ? 15 : 0)
+    + (trait(d, 'evasive') ? 15 : 0) + (trait(d, 'focus') && full(d) ? 10 : 0) + (trait(d, 'forester') && tileAt(map, at.x, at.y) === 'f' ? 10 : 0) - (around(d, units, 'menace', false, true) ? 10 : 0);
   return {
     dmg: Math.max(0, power - guard), hit: Math.max(0, Math.min(100, hit - avo)),
-    crit: Math.max(0, Math.min(100, (wa.crit || 0) + Math.floor(stat(a, 3) / 2) - stat(d, 5))),
-    twice: attackSpeed(a, wa) >= attackSpeed(d, wd) + 4, tri, eff, up,
+    crit: Math.max(0, Math.min(100, (wa.crit || 0) + Math.floor(stat(a, 3) / 2) - stat(d, 5) + (trait(a, 'keen') ? 15 : 0))),
+    twice: attackSpeed(a, wa) >= attackSpeed(d, wd) + (trait(a, 'quick') ? 3 : 4), tri, eff, up,
   };
 }
 export function forecast(a, d, map, from, units = null) {
   // a soldier who cannot move (stunned) cannot strike back either
-  const A = sideOf(a, d, map, weaponOf(a), weaponOf(d), from, d, units), D = d.stun ? null : sideOf(d, a, map, weaponOf(d), weaponOf(a), d, from, units);
+  const A = sideOf(a, d, map, weaponOf(a), weaponOf(d), from, d, units, true), D = d.stun ? null : sideOf(d, a, map, weaponOf(d), weaponOf(a), d, from, units, false);
   return { A, D };
 }
 // the whole exchange, decided now: [{ who: 'a'|'d', hit, crit, dmg, left, heal, stun }] until someone falls
@@ -184,16 +200,19 @@ export function resolve(a, d, map, from, units = null, rnd = Math.random) {
     const hit = (rnd() * 100 + rnd() * 100) / 2 < s.hit, crit = hit && rnd() * 100 < s.crit, dmg = hit ? Math.min(hp[w === 'a' ? 'd' : 'a'], s.dmg * (crit ? 3 : 1)) : 0;
     const tgt = w === 'a' ? 'd' : 'a';
     hp[tgt] = Math.max(0, hp[tgt] - dmg);
-    // 吸魂: half of the harm done comes back as life; 魅惑: a hit may leave the foe unable to act
-    const heal = has(who[w], 'drain') && dmg ? Math.min(max[w] - hp[w], Math.ceil(dmg / 2)) : 0;
+    // 不屈: a deadly blow may leave them standing on 1 HP (once a fight)
+    let held = false;
+    if (hp[tgt] === 0 && dmg && trait(who[tgt], 'resolve') && !who[tgt].heldOnce && rnd() < 0.2) { hp[tgt] = 1; held = true; }
+    // 吸魂: half of the harm done comes back as life (吸收: 3 more); 魅惑: a hit may leave the foe unable to act
+    const heal = dmg ? Math.min(max[w] - hp[w], (has(who[w], 'drain') ? Math.ceil(dmg / 2) : 0) + (trait(who[w], 'siphon') ? 3 : 0)) : 0;
     hp[w] += heal;
     const stun = hit && hp[tgt] > 0 && has(who[w], 'charm') && rnd() < 0.3;
-    seq.push({ who: w, hit, crit, dmg, left: hp[tgt], heal, self: hp[w], stun });
+    seq.push({ who: w, hit, crit, dmg: held ? dmg - 1 : dmg, left: hp[tgt], heal, self: hp[w], stun, held });
   }
   return seq;
 }
 // a staff's healing
-export const healAmount = (u) => (ITEMS[(staffOf(u) || {}).id] || { heal: 0 }).heal + stat(u, 2);
+export const healAmount = (u) => (ITEMS[(staffOf(u) || {}).id] || { heal: 0 }).heal + stat(u, 2) + (trait(u, 'mercy') ? 5 : 0);
 
 // ---------- growing ----------
 export function expFor(u, foe, dealt, killed) {
@@ -202,6 +221,15 @@ export function expFor(u, foe, dealt, killed) {
   let e = Math.max(1, Math.floor((31 + foe.lv - u.lv) / 3));
   if (killed) e += Math.max(0, (foe.lv - u.lv) * 3 + 20 + (foe.boss ? 40 : 0));
   return Math.min(100, e);
+}
+// levels gained without dice (a friend who joins late, a named foe met later): each stat grows by its growth rate on
+// average, the fractions carried from one level to the next
+export function growTo(u, lv) {
+  const G = CLASSES[u.cls].grow, n = lv - u.lv;
+  if (n <= 0) return;
+  const add = G.map((g, i) => Math.floor((g * n + ((u.uid * 37 + i * 53) % 100)) / 100));
+  add.forEach((v, i) => { u.stats[i] += v; });
+  u.lv = lv; u.hp = (u.hp || 0) + add[0];
 }
 // a level gained: each stat may grow by one, by its growth rate; returns the gains
 export function levelUp(u, rnd = Math.random) {

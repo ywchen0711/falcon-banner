@@ -3,7 +3,7 @@ import { ctx, W, H, text, windowBox, HAND } from './gfx.js';
 import { input } from './input.js';
 import { frame, clock, pushLayer } from './core.js';
 import { sfx } from './audio.js';
-import { PEOPLE, RACES, CLASSES, SKILLS, ITEMS } from './data.js';
+import { PEOPLE, RACES, CLASSES, SKILLS, ITEMS, TRAITS } from './data.js';
 import { SUMMARY, BIOS, CAST } from './lore.js';
 import { CHAPTERS } from './story.js';
 import { makeDoll, drawDoll, DIRS } from './doll.js';
@@ -69,10 +69,12 @@ export async function peopleBook(people) {
     ctx.restore();
     text(P.name, 264, 22, '#ffffff');
     text(R.name + '・' + CLASSES[P.cls].name + (p.lv ? '　Lv ' + p.lv : ''), 264, 40, R.col);
+    // the two traits, then the abilities of race and class
+    text('特性', 264, 58, '#ffe8a8'); (P.traits || []).forEach((t, n) => text(TRAITS[t].name, 300 + n * 90, 58, '#ffd070'));
     const sk = [...new Set([...(CLASSES[P.cls].skills || []), ...(P.skills || [])])];
-    text('特殊能力', 264, 62, '#ffe8a8');
-    sk.slice(0, 3).forEach((k, n) => { text(SKILLS[k].name, 264, 78 + n * 26, '#ffd070'); wrap(SKILLS[k].desc, W - 330).slice(0, 2).forEach((l, m) => text(l, 300, 78 + n * 26 + m * 12, '#c0c8e0')); });
-    if (!sk.length) text('－', 340, 62, '#707080');
+    text('特殊能力', 264, 78, '#ffe8a8');
+    sk.slice(0, 3).forEach((k, n) => { text(SKILLS[k].name, 264, 94 + n * 22, '#ffd070'); wrap(SKILLS[k].desc, W - 330).slice(0, 2).forEach((l, m) => text(l, 300, 94 + n * 22 + m * 11, '#c0c8e0')); });
+    if (!sk.length) text('－', 330, 78, '#707080');
     wrap(BIOS[p.id] || '', W - 160).slice(0, 7).forEach((l, n) => text(l, 136, 172 + n * 17, '#e8e8f0'));
     text('↑↓ 選擇　Ｂ 返回', W - 22, H - 24, '#808898', { align: 'right' });
   });
