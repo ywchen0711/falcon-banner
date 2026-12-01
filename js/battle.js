@@ -502,7 +502,8 @@ export async function fight(a, d, art = null) {
     const blows = seq.filter((s) => s.who === w);
     if (blows.length) {
       const t = blows[0].wt, before = rankOf(u, t);
-      u.wexp[t] = (u.wexp[t] || 0) + blows.reduce((n, s) => n + (s.hit ? 2 : 1), 0) + (o.dead || o.gone ? 3 : 0);
+      // a point for each blow that lands and two for the kill; a foe far weaker (five levels or more) teaches nothing
+      if (o.lv > u.lv - 5) u.wexp[t] = (u.wexp[t] || 0) + blows.filter((s) => s.hit).length + (o.dead || o.gone ? 2 : 0);
       const after = rankOf(u, t);
       if (after > before) { sfx('buff'); await notice([u.name + '　' + WTYPE_NAMES[t] + '的熟練度提升！', RANKS[before][0] + ' → ' + RANKS[after][0], '更強的絕招可能會閃現了。']); }
     }

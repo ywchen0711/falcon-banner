@@ -315,7 +315,7 @@ for (const [id, t] of Object.entries(TRAITS_OF)) PEOPLE[id].traits = t;
 
 // ---------- weapon mastery, sparks and guards (as in Romancing SaGa) ----------
 // mastery of each kind of weapon grows with every blow struck with it: E D C B A S (each rank +3 hit, every two +1 might)
-export const RANKS = [['E', 0], ['D', 15], ['C', 40], ['B', 80], ['A', 140], ['S', 220]];
+export const RANKS = [['E', 0], ['D', 30], ['C', 90], ['B', 180], ['A', 320], ['S', 520]];
 export const WTYPE_NAMES = { sword: '劍', lance: '槍', axe: '斧', bow: '弓', magic: '魔法', breath: '龍息' };
 // the arts of each weapon: learned by a spark in the middle of a fight (a light goes on over the head), once the
 // mastery reaches their rank; then used by choice for their WP. mult: times the might; pierce: through all defence

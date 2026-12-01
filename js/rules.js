@@ -28,7 +28,7 @@ export function makeUnit(who, side, x, y, lv, ai, saved = null, extra = null) {
   if (saved && saved.wexp) Object.assign(u, { wexp: { ...saved.wexp }, arts: saved.arts.slice(), guards: saved.guards.slice() });
   // a first meeting: mastery from their level in each weapon they can use (named foes also know arts and guards)
   else if (!saved) {
-    for (const t of CLASSES[u.cls].weapons) if (t !== 'staff') u.wexp[t] = Math.min(240, (u.lv - 1) * (u.id ? 7 : 4) + (u.id ? 10 : 0));
+    for (const t of CLASSES[u.cls].weapons) if (t !== 'staff') u.wexp[t] = Math.min(400, (u.lv - 1) * (u.id ? 4 : 3));
     if (side === 'enemy' && (P.boss || (extra && extra.boss))) {
       const w = (P.items || []).map((i) => ITEMS[i]).find((it) => it.kind === 'weapon');
       if (w) u.arts = Object.keys(ARTS).filter((k) => ARTS[k].type === w.type && ARTS[k].rank <= rankOf(u, w.type)).slice(-2);
