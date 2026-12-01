@@ -27,6 +27,7 @@
   .btn { position: absolute; width: 60px; height: 60px; border-radius: 50%; background: rgba(150,100,30,0.6); border: 3px solid rgba(240,210,130,0.75); color: #fff; font: 20px Cubic11, sans-serif; display: flex; align-items: center; justify-content: center; line-height: 1; pointer-events: auto; }
   .btn.a { right: max(18px, env(safe-area-inset-right)); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 50px); }
   .btn.b { right: calc(max(18px, env(safe-area-inset-right)) + 70px); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 4px); background: rgba(40,60,130,0.6); border-color: rgba(130,160,240,0.75); }
+  .btn.m.r { right: calc(max(18px, env(safe-area-inset-right)) + 120px); }
   .btn.m { right: calc(max(18px, env(safe-area-inset-right)) + 56px); top: max(10px, env(safe-area-inset-top)); bottom: auto; width: 56px; height: 30px; border-radius: 15px; font-size: 14px; background: rgba(40,40,60,0.6); border-color: rgba(160,160,190,0.7); }
   /* battle orders: shown on touch screens while a battle is on */
   .btn.t { display: none; left: max(14px, env(safe-area-inset-left)); top: max(10px, env(safe-area-inset-top)); bottom: auto; width: 64px; height: 30px; border-radius: 15px; font-size: 14px; background: rgba(40,40,60,0.6); border-color: rgba(160,160,190,0.7); }
@@ -56,6 +57,7 @@
   <div class="btn b" data-k="b">B</div>
   <div class="btn a" data-k="a">A</div>
   <div class="btn m" data-k="menu" id="menuBtn">資料</div>
+  <div class="btn m r" data-k="rotr">旋轉</div>
 </div>
 <script>
   // The 480x320 picture fills the window. Inside, the canvas holds a whole number of real pixels per game

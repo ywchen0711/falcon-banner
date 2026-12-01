@@ -27,7 +27,8 @@ export function setupBattle(ch, party, supply) {
   party.slice(0, ch.slots.length).forEach((p, i) => B.units.push(makeUnit(p.id, 'player', ch.slots[i][0], ch.slots[i][1], null, null, p.saved)));
   for (const [id, x, y, lv, ai] of ch.enemies) B.units.push(makeUnit(id, 'enemy', x, y, lv, ai));
   for (const u of B.units) { refreshLook(u); u.px = u.x; u.py = u.y; }
-  B.ground = drawGround(ch);
+  B.rot = 0; B.grounds = [];
+  B.ground = groundFor(0);
   const k = B.units.find((u) => u.id === 'kael') || { x: MW >> 1, y: MH >> 1 };
   B.cur = { x: k.x, y: k.y }; centerOn(k.x, k.y, true);
   view.scene = drawBattle;
@@ -51,7 +52,14 @@ function tint(c, kind) {
   for (let i = 0; i < p.length; i += 4) { if (!p[i + 3]) continue; const [r, g, b] = f(p[i], p[i + 1], p[i + 2]); p[i] = Math.min(255, r); p[i + 1] = Math.min(255, g); p[i + 2] = Math.min(255, b); }
   c.x.putImageData(d, 0, 0);
 }
-function drawGround(ch) {
+// the ground for a quarter turn of the view: the map's rows turned, then painted (so the soft edges still fit)
+function groundFor(r) {
+  if (B.grounds[r]) return B.grounds[r];
+  const [vw, vh] = r % 2 ? [B.MH, B.MW] : [B.MW, B.MH], rows = [];
+  for (let vy = 0; vy < vh; vy++) { let row = ''; for (let vx = 0; vx < vw; vx++) { const [x, y] = M(vx, vy, r); row += B.map[y][x]; } rows.push(row); }
+  return (B.grounds[r] = drawGround({ ...B.ch, map: rows }, r));
+}
+function drawGround(ch, r = 0) {
   const th = ch.theme, A = atlas('terrain'), MW = ch.map[0].length, MH = ch.map.length;
   const sky = th.tint === 'sky';
   const c = renderGround(ch.map, th.legend, th.order, sky ? null : th.base);
@@ -74,6 +82,8 @@ function drawGround(ch) {
       g.fillStyle = '#3a2412'; g.fillRect(x * T, y * T + 2, T, 2); g.fillRect(x * T, y * T + T - 4, T, 2);
     }
     if (ch0 === 'g') g.drawImage(atlas('misc'), v % 2 ? 704 : 736, 800, 32, 32, x * T, y * T, T, T);
+    // turned, the houses' tall pictures no longer fit their squares: their roofs are shown instead
+    if (r && (ch0 === 'H' || ch0 === 'V')) { const B2 = atlas('base'); g.drawImage(B2, (ch0 === 'V' ? 3 : 1) * T, (ch0 === 'V' ? 10 : 13) * T, T, T, x * T, y * T, T, T); }
     if (ch0 === 'C') { g.drawImage(A, 672, 576, 32, 32, x * T, y * T, T, T); }
     if (ch0 === 'T') {
       // a throne or an altar: a gold seat on a red carpet
@@ -85,19 +95,37 @@ function drawGround(ch) {
   return c;
 }
 
+// ---------- the view, turned in quarter turns ----------
+// V: where a map square (or a point between squares) is drawn; M: which map square a drawn square shows.
+// Turning the view shows the far side of a cliff and whoever stands behind it.
+function V(x, y, r = B.rot) { return r === 0 ? [x, y] : r === 1 ? [B.MH - 1 - y, x] : r === 2 ? [B.MW - 1 - x, B.MH - 1 - y] : [y, B.MW - 1 - x]; }
+function M(vx, vy, r = B.rot) { return r === 0 ? [vx, vy] : r === 1 ? [vy, B.MH - 1 - vx] : r === 2 ? [B.MW - 1 - vx, B.MH - 1 - vy] : [B.MW - 1 - vy, vx]; }
+const viewSize = () => (B.rot % 2 ? [B.MH, B.MW] : [B.MW, B.MH]);
+// a direction on the map as it points on screen, and back
+const turnVec = (dx, dy, r = B.rot) => (r === 0 ? [dx, dy] : r === 1 ? [-dy, dx] : r === 2 ? [-dx, -dy] : [dy, -dx]);
+const unturn = (dx, dy) => turnVec(dx, dy, (4 - B.rot) % 4);
+const DIRV = [[0, -1], [-1, 0], [0, 1], [1, 0]];
+const screenDir = (d) => { const [x, y] = turnVec(...DIRV[d]); return DIRV.findIndex(([a, b]) => a === x && b === y); };
+function turnView(q) {
+  B.rot = (B.rot + q) % 4; B.ground = groundFor(B.rot); B.turnFlash = 0.6; sfx('cursor');
+  centerOn(B.cur.x, B.cur.y, true);
+}
+
 // ---------- camera ----------
 function centerOn(x, y, now = false) {
-  const tx = Math.max(0, Math.min(B.MW - VW, x - Math.floor(VW / 2))) * T, ty = Math.max(0, Math.min(B.MH - VH, y - Math.floor(VH / 2))) * T;
+  const [vx, vy] = V(x, y), [vw, vh] = viewSize();
+  const tx = Math.max(0, Math.min(vw - VW, vx - Math.floor(VW / 2))) * T, ty = Math.max(0, Math.min(vh - VH, vy - Math.floor(VH / 2))) * T;
   B.camT = { x: tx, y: ty };
   if (now) B.cam = { x: tx, y: ty };
 }
 // keep the cursor two squares inside the edge of the view
 function follow(x, y) {
+  const [vx, vy] = V(x, y), [vw, vh] = viewSize();
   const cx = B.camT ? B.camT.x / T : 0, cy = B.camT ? B.camT.y / T : 0;
   let nx = cx, ny = cy;
-  if (x < cx + 2) nx = x - 2; if (x > cx + VW - 3) nx = x - VW + 3;
-  if (y < cy + 2) ny = y - 2; if (y > cy + VH - 3) ny = y - VH + 3;
-  nx = Math.max(0, Math.min(B.MW - VW, nx)); ny = Math.max(0, Math.min(B.MH - VH, ny));
+  if (vx < cx + 2) nx = vx - 2; if (vx > cx + VW - 3) nx = vx - VW + 3;
+  if (vy < cy + 2) ny = vy - 2; if (vy > cy + VH - 3) ny = vy - VH + 3;
+  nx = Math.max(0, Math.min(vw - VW, nx)); ny = Math.max(0, Math.min(vh - VH, ny));
   B.camT = { x: nx * T, y: ny * T };
 }
 function stepCamera() {
@@ -114,7 +142,7 @@ const lift = (x, y) => height(Math.round(x), Math.round(y)) * E;
 // a soldier's height as drawn: between the squares while walking
 const liftOf = (u) => { const x0 = Math.floor(u.px), y0 = Math.floor(u.py), fx = u.px - x0, fy = u.py - y0; const a = height(x0, y0), b = height(x0 + (fx > 0 ? 1 : 0), y0 + (fy > 0 ? 1 : 0)); return (a + (b - a) * Math.max(fx, fy)) * E; };
 // the side of a raised square: rock darkening toward its foot
-function cliff(x, y, top, bottom) {
+function cliff(x, top, bottom) {
   const h = bottom - top; if (h <= 0) return;
   const A = atlas('terrain');
   for (let yy = top; yy < bottom; yy += T) ctx.drawImage(A, 19 * T, 9 * T, T, Math.min(T, bottom - yy), x, yy, T, Math.min(T, bottom - yy));
@@ -127,31 +155,32 @@ function drawBattle() {
   const ox = -Math.round(B.cam.x) + (B.shake ? Math.round((Math.random() - 0.5) * B.shake) : 0), oy = -Math.round(B.cam.y);
   if (B.shake) B.shake = Math.max(0, B.shake - clock.dt * 40);
   ctx.save(); ctx.translate(ox, oy);
-  const pulse = 0.5 + Math.sin(clock.t * 4) * 0.12;
+  const pulse = 0.5 + Math.sin(clock.t * 4) * 0.12, [vw, vh] = viewSize();
   const marks = [[B.atk, `rgba(230,60,50,${0.38 * pulse + 0.1})`], [B.move, `rgba(60,120,250,${0.4 * pulse + 0.12})`], [B.mark, `rgba(255,230,90,${0.45 * pulse})`], [B.heal, `rgba(80,230,120,${0.4 * pulse + 0.1})`]];
-  // what stands on each row, drawn after that row's ground, so a higher row in front hides what is behind it
-  const rows = Array.from({ length: B.MH }, () => []);
-  for (const h of B.ch.houses || []) rows[Math.min(B.MH - 1, h.y + 5)].push({ x: h.x, draw: () => ctx.drawImage(house(h.w), h.x * T, h.y * T - lift(h.x, h.y + 5)) });
-  for (const u of alive()) rows[Math.max(0, Math.min(B.MH - 1, Math.round(u.py)))].push({ x: u.px, draw: () => drawUnit(u) });
-  for (let y = 0; y < B.MH; y++) {
-    for (let x = 0; x < B.MW; x++) {
-      const h = height(x, y) * E, below = (y + 1 < B.MH ? height(x, y + 1) : 0) * E;
-      ctx.drawImage(B.ground, x * T, y * T, T, T, x * T, y * T - h, T, T);
-      if (h > below) cliff(x * T, (y + 1) * T - h, (y + 1) * T - h, (y + 1) * T - below);
+  const hAt = (vx, vy) => (vx < 0 || vy < 0 || vx >= vw || vy >= vh ? 0 : height(...M(vx, vy))) * E;
+  // what stands on each drawn row, drawn after that row's ground, so a higher row in front hides what is behind it
+  const rows = Array.from({ length: vh }, () => []);
+  if (!B.rot) for (const h of B.ch.houses || []) rows[Math.min(vh - 1, h.y + 5)].push({ x: h.x, draw: () => ctx.drawImage(house(h.w), h.x * T, h.y * T - lift(h.x, h.y + 5)) });
+  for (const u of alive()) { const [ux, uy] = V(u.px, u.py); rows[Math.max(0, Math.min(vh - 1, Math.round(uy)))].push({ x: ux, draw: () => drawUnit(u) }); }
+  for (let vy = 0; vy < vh; vy++) {
+    for (let vx = 0; vx < vw; vx++) {
+      const h = hAt(vx, vy), below = vy + 1 < vh ? hAt(vx, vy + 1) : 0;
+      ctx.drawImage(B.ground, vx * T, vy * T, T, T, vx * T, vy * T - h, T, T);
+      if (h > below) cliff(vx * T, (vy + 1) * T - h, (vy + 1) * T - below);
       // a ledge's edges: dark where it drops to the side, light along its top
       if (h) {
-        if (x > 0 && height(x - 1, y) * E < h) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(x * T, y * T - h, 2, T); }
-        if (x + 1 < B.MW && height(x + 1, y) * E < h) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(x * T + T - 2, y * T - h, 2, T); }
-        if (y > 0 && height(x, y - 1) * E < h) { ctx.fillStyle = 'rgba(255,255,220,0.3)'; ctx.fillRect(x * T, y * T - h, T, 2); }
+        if (vx > 0 && hAt(vx - 1, vy) < h) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(vx * T, vy * T - h, 2, T); }
+        if (vx + 1 < vw && hAt(vx + 1, vy) < h) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(vx * T + T - 2, vy * T - h, 2, T); }
+        if (vy > 0 && hAt(vx, vy - 1) < h) { ctx.fillStyle = 'rgba(255,255,220,0.3)'; ctx.fillRect(vx * T, vy * T - h, T, 2); }
       }
-      const k = key(x, y);
-      for (const [set, col] of marks) if (set && set.has(k)) { ctx.fillStyle = col; ctx.fillRect(x * T + 1, y * T + 1 - h, T - 2, T - 2); }
+      const k = key(...M(vx, vy));
+      for (const [set, col] of marks) if (set && set.has(k)) { ctx.fillStyle = col; ctx.fillRect(vx * T + 1, vy * T + 1 - h, T - 2, T - 2); }
     }
-    for (const t of rows[y].sort((a, b) => a.x - b.x)) t.draw();
+    for (const t of rows[vy].sort((a, b) => a.x - b.x)) t.draw();
   }
   if (B.path && B.path.length > 1) {
     ctx.strokeStyle = 'rgba(255,240,150,0.9)'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath();
-    B.path.forEach(([x, y], i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, x * T + 16, y * T + 16 - lift(x, y))); ctx.stroke();
+    B.path.forEach(([x, y], i) => { const [vx, vy] = V(x, y); (i ? ctx.lineTo : ctx.moveTo).call(ctx, vx * T + 16, vy * T + 16 - lift(x, y)); }); ctx.stroke();
   }
   for (const f of B.fx) f.draw();
   B.fx = B.fx.filter((f) => !f.done);
@@ -162,22 +191,24 @@ function drawBattle() {
   B.pops = B.pops.filter((p) => p.t < 1.1);
   // the cursor
   if (B.showCur) {
-    const c = B.cur, b = Math.round(Math.sin(clock.t * 6) * 1.5), l = lift(c.x, c.y);
+    const c = B.cur, [cx, cy] = V(c.x, c.y), b = Math.round(Math.sin(clock.t * 6) * 1.5), l = lift(c.x, c.y);
     ctx.strokeStyle = '#fff4b0'; ctx.lineWidth = 2;
     for (const [sx, sy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-      const x0 = c.x * T + (sx ? T - 1 + b : 1 - b), y0 = c.y * T - l + (sy ? T - 1 + b : 1 - b), dx = sx ? -8 : 8, dy = sy ? -8 : 8;
+      const x0 = cx * T + (sx ? T - 1 + b : 1 - b), y0 = cy * T - l + (sy ? T - 1 + b : 1 - b), dx = sx ? -8 : 8, dy = sy ? -8 : 8;
       ctx.beginPath(); ctx.moveTo(x0 + dx, y0); ctx.lineTo(x0, y0); ctx.lineTo(x0, y0 + dy); ctx.stroke();
     }
   }
   ctx.restore();
   if (B.flash) { ctx.fillStyle = `rgba(255,255,255,${Math.min(1, B.flash)})`; ctx.fillRect(0, 0, W, H); B.flash = Math.max(0, B.flash - clock.dt * 4); }
+  if (B.turnFlash) { ctx.fillStyle = `rgba(0,0,0,${B.turnFlash})`; ctx.fillRect(0, 0, W, H); B.turnFlash = Math.max(0, B.turnFlash - clock.dt * 3); }
   if (B.dark) { ctx.fillStyle = `rgba(30,0,40,${B.dark})`; ctx.fillRect(0, 0, W, H); }
   if (B.showCur && !B.busy) hud();
 }
 const RING = { player: '#4a8cff', enemy: '#ff4a4a' };
 function drawUnit(u) {
   const fly = has(u, 'fly'), hover = fly ? 7 + Math.sin(clock.t * 3 + u.uid) * 2 : 0;
-  const x = u.px * T + 16 + (u.ox || 0), y = u.py * T + 29 + (u.oy || 0) - liftOf(u);
+  const [vx, vy] = V(u.px, u.py), [lx, ly] = turnVec(u.ox || 0, u.oy || 0);
+  const x = vx * T + 16 + lx, y = vy * T + 29 + ly - liftOf(u);
   ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y - 1, fly ? 8 : 10, fly ? 3 : 4, 0, 0, 7); ctx.fill();
   ctx.strokeStyle = u.acted && u.side === 'player' ? '#707070' : RING[u.side]; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(x, y - 1, 11, 4.5, 0, 0, 7); ctx.stroke();
   // standing: the first walk frame; walking or picked: the walk cycle
@@ -187,7 +218,7 @@ function drawUnit(u) {
   else if (u.moving || u === B.sel || fly) fr = 1 + Math.floor(clock.t * (fly && !u.moving && u !== B.sel ? 5 : 9)) % 8;
   // the dead walk half seen
   const alpha = (u.fade ?? 1) * (u.ghost ? 0.72 : 1);
-  drawDoll(ctx, u.doll, an, an === 'hurt' ? 0 : u.dir, fr, x, y - hover, { grey: u.acted && u.side === 'player' && B.phase === 'player', alpha, flash: u.flash || 0 });
+  drawDoll(ctx, u.doll, an, an === 'hurt' ? 0 : screenDir(u.dir), fr, x, y - hover, { grey: u.acted && u.side === 'player' && B.phase === 'player', alpha, flash: u.flash || 0 });
   if (u.flash) u.flash = Math.max(0, u.flash - clock.dt * 5);
   if (u.boss) text('♛', x + 8, y - 50 - hover, '#ffd040', { shadow: '#000' });
   if (u.stun) text('ZZ', x + 6, y - 44 - hover, '#ffa0ff', { shadow: '#000' });
@@ -195,7 +226,7 @@ function drawUnit(u) {
 
 // the panels: who is under the cursor, and the ground
 function hud() {
-  const c = B.cur, u = unitAt(c.x, c.y), right = c.x - B.cam.x / T < VW / 2;
+  const c = B.cur, u = unitAt(c.x, c.y), right = V(c.x, c.y)[0] - B.cam.x / T < VW / 2;
   // (on the right it sits below the music button)
   const px = right ? W - 132 : 4, py = right ? 28 : 4;
   if (u) {
@@ -210,10 +241,14 @@ function hud() {
   text(t.name, px + 40, H - 52, '#ffe8a8', { align: 'center' });
   text('防' + t.def + ' 避' + t.avo, px + 40, H - 36, '#f0f0f0', { align: 'center' });
   text('高度 ' + h, px + 40, H - 20, h ? '#a0e0ff' : '#909090', { align: 'center' });
-  if (B.turnTag) { windowBox(right ? 4 : W - 92, H - 26, 88, 22); text('第 ' + B.turn + ' 回合', right ? 48 : W - 48, H - 21, '#f0f0f0', { align: 'center' }); }
+  if (B.turnTag) {
+    windowBox(right ? 4 : W - 112, H - 40, 108, 36);
+    text('第 ' + B.turn + ' 回合', right ? 58 : W - 58, H - 35, '#f0f0f0', { align: 'center' });
+    text('Q/E 旋轉視角', right ? 58 : W - 58, H - 20, '#8090b0', { align: 'center' });
+  }
 }
 const unitAt = (x, y) => alive().find((u) => u.x === x && u.y === y);
-const tileTop = (x, y) => ({ x: x * T + 16, y: y * T + 8 - lift(x, y) });
+const tileTop = (x, y) => { const [vx, vy] = V(x, y); return { x: vx * T + 16, y: vy * T + 8 - lift(x, y) }; };
 
 // ---------- motion ----------
 async function walk(u, path) {
@@ -240,7 +275,7 @@ async function walk(u, path) {
 }
 function centerOnUnit(u) { follow(u.x, u.y); }
 const face = (u, to) => { const dx = to.x - u.x, dy = to.y - u.y; u.dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? DIRS.right : DIRS.left) : (dy > 0 ? DIRS.down : DIRS.up); };
-const pop = (u, s, col = '#ffffff', big = false) => B.pops.push({ x: u.px * T + 16, y: u.py * T - liftOf(u), s, col, big, t: 0 });
+const pop = (u, s, col = '#ffffff', big = false) => { const [vx, vy] = V(u.px, u.py); B.pops.push({ x: vx * T + 16, y: vy * T - liftOf(u), s, col, big, t: 0 }); };
 
 // ---------- spells and sparks ----------
 // a spell from one to the other, drawn by its element; resolves when it lands
@@ -452,9 +487,11 @@ async function playerPhase() {
   }
 }
 function moveCursor() {
-  for (const [d, dx, dy] of [['up', 0, -1], ['down', 0, 1], ['left', -1, 0], ['right', 1, 0]]) {
+  if (input.pressed('rotl')) turnView(3);
+  if (input.pressed('rotr')) turnView(1);
+  for (const [d, sx, sy] of [['up', 0, -1], ['down', 0, 1], ['left', -1, 0], ['right', 1, 0]]) {
     if (input.repeat(d)) {
-      const nx = Math.max(0, Math.min(B.MW - 1, B.cur.x + dx)), ny = Math.max(0, Math.min(B.MH - 1, B.cur.y + dy));
+      const [dx, dy] = unturn(sx, sy), nx = Math.max(0, Math.min(B.MW - 1, B.cur.x + dx)), ny = Math.max(0, Math.min(B.MH - 1, B.cur.y + dy));
       if (nx !== B.cur.x || ny !== B.cur.y) { B.cur.x = nx; B.cur.y = ny; sfx('cursor'); follow(nx, ny); }
     }
   }
@@ -525,7 +562,7 @@ async function actions(u, start) {
     if (talkTo.length) opts.push({ label: '對話', id: 'talk' });
     if (v) opts.push({ label: terrain(B.map, u.x, u.y).name === '村莊' ? '拜訪' : '打開', id: 'visit' });
     opts.push({ label: '物品', id: 'items' }, { label: '裝備', id: 'gear' }, { label: '待命', id: 'wait' });
-    const sx = (u.px * T - B.cam.x) < W / 2 ? W - 100 : 20;
+    const sx = (V(u.px, u.py)[0] * T - B.cam.x) < W / 2 ? W - 100 : 20;
     const i = await menu(opts, sx, 84);
     if (i < 0) return 'back';
     const id = opts[i].id;
@@ -638,7 +675,7 @@ async function chooseTarget(u, foes) {
 function forecastWindow(a, d) {
   const { A, D } = forecast(a, d, B.map, a, B.units);
   return pushLayer(() => {
-    const x = (a.px * T - B.cam.x) < W / 2 ? W - 172 : 8, y = 40, w = 164;
+    const x = (V(a.px, a.py)[0] * T - B.cam.x) < W / 2 ? W - 172 : 8, y = 40, w = 164;
     windowBox(x, y, w, 146);
     text(a.name, x + 40, y + 8, '#c8dcff', { align: 'center' }); text(d.name, x + w - 40, y + 8, '#ffa0a0', { align: 'center' });
     const wa = weaponOf(a), wd = weaponOf(d);
