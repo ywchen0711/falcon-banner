@@ -97,7 +97,7 @@ export async function banner(s, col = '#7ab0ff', sub = '') {
     ctx.globalAlpha = Math.max(0, Math.min(1, k < 0.2 ? k / 0.2 : k > 0.8 ? (1 - k) / 0.2 : 1));
     ctx.fillStyle = 'rgba(5,8,20,0.75)'; ctx.fillRect(0, H / 2 - 24, W, 48);
     ctx.fillStyle = col; ctx.fillRect(0, H / 2 - 24, W, 2); ctx.fillRect(0, H / 2 + 22, W, 2);
-    ctx.save(); ctx.translate(W / 2 + slide * W * 0.6, H / 2 - 8); ctx.scale(2, 2); text(s, 0, -2, '#ffffff', { align: 'center' }); ctx.restore();
+    ctx.save(); ctx.translate(W / 2 + slide * W * 0.6, H / 2 - (sub ? 14 : 8)); ctx.scale(2, 2); text(s, 0, -2, '#ffffff', { align: 'center' }); ctx.restore();
     if (sub) text(sub, W / 2 + slide * W * 0.6, H / 2 + 10, '#d0d8ff', { align: 'center' });
     ctx.globalAlpha = 1;
   });

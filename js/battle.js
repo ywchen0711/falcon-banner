@@ -704,7 +704,7 @@ async function mapMenu() {
     B.loaded = s; B.over = 'load'; return 'end';
   }
   if (i === 0) { await unitList(); return null; }
-  if (i === 1) { await notice([B.ch.title, '目標：' + B.ch.goal, '敗北條件：凱爾陣亡', '第 ' + B.turn + ' 回合', '', ...TACTICS]); return null; }
+  if (i === 1) { await notice([B.ch.title, '目標：' + B.ch.goal, '敗北條件：凱爾陣亡', '第 ' + B.turn + ' 回合', ...(endless() ? ['援軍會不斷出現、越來越強：想練功可以多待，想過關就快達成目標。'] : []), '', ...TACTICS]); return null; }
   if (i === 2) { await storyRecap(B.lore ? B.lore.ch : 0); return null; }
   if (i === 3) { const ids = new Set([...(B.lore ? B.lore.party.map((p) => p.id) : []), ...players().filter((u) => u.id).map((u) => u.id)]); await peopleBook([...ids].map((id) => ({ id, lv: (players().find((u) => u.id === id) || {}).lv || PEOPLE[id].lv }))); return null; }
   if (i === 4) { for (const u of players()) u.acted = true; return 'end'; }
@@ -1016,13 +1016,47 @@ async function turnEnd() {
   B.turn++;
   for (const [ri, R] of B.ch.reinforce.entries()) if (R.turn === B.turn && !B.doneWaves.has(ri)) {
     B.doneWaves.add(ri);
-    if (!R.say) await banner('敵方援軍出現！', '#ff8a5a');
-    for (const [id, x, y, lv, ai, extra] of R.units) { if (unitAt(x, y)) continue; const u = makeUnit(id, 'enemy', x, y, lv + (B.ch.lvAdd || 0), ai, null, extra); refreshLook(u); u.px = x; u.py = y; u.fade = 0; B.units.push(u); }
-    centerOn(R.units[0][1], R.units[0][2]);
-    for (let k = 0; k < 1; k += clock.dt * 2) { for (const u of B.units) if (u.fade < 1) u.fade = Math.min(1, k + 0.01); await frame(); }
-    for (const u of B.units) if (u.fade !== undefined && u.fade < 1) u.fade = 1;
-    if (R.say) await talk(R.say, B.units);
+    await arrive(R.units, R.say, '敵方援軍出現！');
   }
+  await endlessWave();
+}
+// foes coming onto the field: [[id, x, y, lv, ai, extra]]; say: what is said as they come (else a banner)
+async function arrive(list, say, label, sub = '') {
+  list = list.filter(([, x, y]) => !unitAt(x, y));
+  if (!list.length) return;
+  if (!say) await banner(label, '#ff8a5a', sub);
+  for (const [id, x, y, lv, ai, extra] of list) { const u = makeUnit(id, 'enemy', x, y, lv + (B.ch.lvAdd || 0), ai, null, extra); refreshLook(u); u.px = x; u.py = y; u.fade = 0; B.units.push(u); faceFoe(u); }
+  centerOn(list[0][1], list[0][2]);
+  for (let k = 0; k < 1; k += clock.dt * 2) { for (const u of B.units) if (u.fade < 1) u.fade = Math.min(1, k + 0.01); await frame(); }
+  for (const u of B.units) if (u.fade !== undefined && u.fade < 1) u.fade = 1;
+  if (say) await talk(say, B.units);
+}
+// after the chapter's set waves, while its goal stands: another every other turn, each a level stronger than the last,
+// from whichever edge squares are farthest from the party (at most 24 foes on the field). Harder for whoever lingers,
+// and there for whoever wants to train: the battle ends whenever the goal is met. (Not when every foe must fall, nor
+// when the field is to be held.)
+const endless = () => !!B.ch.waveKinds && goalOf() !== 'rout' && goalOf() !== 'survive';
+async function endlessWave() {
+  const last = Math.max(0, ...B.ch.reinforce.map((r) => r.turn));
+  if (!endless() || B.turn <= last || (B.turn - last) % 2 || enemies().length >= 24) return;
+  B.extra = (B.extra || 0) + 1;
+  const n = chN(), size = 3 + Math.floor(n / 12), ours = alive().filter((u) => u.side !== 'enemy');
+  const spots = [];
+  for (let x = 0; x < B.MW; x++) for (let y = 0; y < B.MH; y++) {
+    if (x && y && x < B.MW - 1 && y < B.MH - 1) continue;
+    const near = Math.min(...ours.map((p) => dist(p, { x, y })));
+    if (near >= 6 && !unitAt(x, y)) spots.push([x, y, near]);
+  }
+  const list = [];
+  for (let j = 0; j < size; j++) {
+    const [cls, lv] = B.ch.waveKinds[(B.extra * 3 + j) % B.ch.waveKinds.length], fly = (CLASSES[cls].skills || []).includes('fly');
+    const ok = spots.filter(([x, y]) => (terrain(B.map, x, y).cost !== Infinity || (fly && terrain(B.map, x, y).fly)) && !list.some((u) => u[1] === x && u[2] === y));
+    if (!ok.length) break;
+    const [x, y] = ok[Math.floor(Math.random() * ok.length)];
+    list.push([cls, x, y, lv + B.extra, 'charge']);
+  }
+  const first = B.extra === 1;
+  await arrive(list, null, first ? '敵軍援兵源源不絕！' : '敵方援軍出現！', first ? '每兩回合一批、越來越強——達成目標就能結束戰鬥' : '第 ' + B.extra + ' 批增援（等級 +' + B.extra + '）');
 }
 
 // ---------- saving in the middle of a battle ----------
@@ -1031,12 +1065,12 @@ const KEEP = ['id', 'name', 'race', 'cls', 'lv', 'exp', 'body', 'side', 'x', 'y'
   'acted', 'traits', 'wexp', 'arts', 'guards', 'wp', 'hp', 'yields', 'yielded', 'spoke', 'stun', 'heldOnce', 'dead', 'gone', 'dir'];
 export function snapshot() {
   return {
-    turn: B.turn, rot: B.rot, econ: JSON.parse(JSON.stringify(B.econ)), visited: [...B.visited], usedTalks: [...B.usedTalks], doneWaves: [...B.doneWaves], supply: B.supply.map((it) => ({ ...it })),
+    turn: B.turn, extra: B.extra || 0, rot: B.rot, econ: JSON.parse(JSON.stringify(B.econ)), visited: [...B.visited], usedTalks: [...B.usedTalks], doneWaves: [...B.doneWaves], supply: B.supply.map((it) => ({ ...it })),
     units: B.units.map((u) => Object.fromEntries(KEEP.map((k) => [k, u[k] === undefined ? null : JSON.parse(JSON.stringify(u[k]))]))),
   };
 }
 export function restore(S) {
-  B.turn = S.turn; if (S.econ) B.econ = S.econ; B.visited = new Set(S.visited); B.usedTalks = new Set(S.usedTalks); B.doneWaves = new Set(S.doneWaves); B.supply = S.supply;
+  B.turn = S.turn; B.extra = S.extra || 0; if (S.econ) B.econ = S.econ; B.visited = new Set(S.visited); B.usedTalks = new Set(S.usedTalks); B.doneWaves = new Set(S.doneWaves); B.supply = S.supply;
   B.units = S.units.map((v, i) => { const u = { ...v, uid: 9000 + i }; for (const k of Object.keys(u)) if (u[k] === null) delete u[k]; u.px = u.x; u.py = u.y; refreshLook(u); return u; });
   B.gone = B.units.filter((u) => u.gone);
   if (S.rot) { B.rot = S.rot; B.ground = groundFor(B.rot); }

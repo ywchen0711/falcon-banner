@@ -851,17 +851,19 @@ for (const [i, ch] of CHAPTERS.entries()) {
 }
 
 // ---------- the waves: every chapter but those to be held gets foes coming in, in batches ----------
-// at turns 3, 5 and 7 (and 9 later in the story), two to four of the chapter's own kinds of foe come in from the
-// map's far edges (the top row, and the sides of its upper half), away from where the party started
+// at turns 3, 5 and 7 (and 9 later in the story), three to six of the chapter's own kinds of foe come in from the
+// map's far edges (the top row, and the sides of its upper half), away from where the party started; after those,
+// more keep coming while the goal stands (battle.js: endlessWave, from ch.waveKinds)
 for (const [i, ch] of CHAPTERS.entries()) {
   if (ch.type === 'survive') continue;
   const n = i + 1, kinds = ch.enemies.filter((e) => !PEOPLE[e[0]] && !(e[5] && e[5].boss));
   if (!kinds.length) continue;
+  ch.waveKinds = kinds.map(([cls, , , lv]) => [cls, lv]);
   const MW = ch.map[0].length, MH = ch.map.length, far = (x, y) => Math.min(...ch.slots.map(([sx, sy]) => Math.abs(sx - x) + Math.abs(sy - y)));
   const edge = [];
   for (let x = 0; x < MW; x++) edge.push([x, 0]);
   for (let y = 1; y < MH / 2; y++) edge.push([0, y], [MW - 1, y]);
-  const turns = n >= 20 ? [3, 5, 7, 9] : [3, 5, 7], size = 2 + Math.floor(n / 15);
+  const turns = n >= 20 ? [3, 5, 7, 9] : [3, 5, 7], size = 3 + Math.floor(n / 12);
   turns.forEach((t, w) => {
     const units = [];
     for (let j = 0; j < size; j++) {
