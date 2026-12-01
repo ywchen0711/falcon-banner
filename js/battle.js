@@ -7,8 +7,8 @@ import { frame, wait, clock, view, pushLayer } from './core.js';
 import { sfx, playMusic } from './audio.js';
 import { renderGround } from './tiles.js';
 import { atlas } from './assets.js';
-import { ITEMS, CLASSES, STAT_NAMES, PEOPLE, TRAITS } from './data.js';
-import { trait, makeUnit, refreshLook, weaponOf, reach, pathTo, threat, terrain, dist, inRange, forecast, resolve, foeOf, stat, maxHp, expFor, levelUp, canWield, equipWeapon, has, height, setHeights, staffOf, healAmount } from './rules.js';
+import { ITEMS, CLASSES, STAT_NAMES, PEOPLE, TRAITS, ARTS, GUARDS, RANKS, WTYPE_NAMES } from './data.js';
+import { trait, rankOf, maxWp, artDamage, makeUnit, refreshLook, weaponOf, reach, pathTo, threat, terrain, dist, inRange, forecast, resolve, foeOf, stat, maxHp, expFor, levelUp, canWield, equipWeapon, has, height, setHeights, staffOf, healAmount } from './rules.js';
 import { drawDoll, DIRS, FRAMES, portrait } from './doll.js';
 import { talk, menu, banner, notice } from './ui.js';
 import { equipScreen, statusScreen } from './equip.js';
@@ -423,9 +423,27 @@ function fightHud(a, d) {
     }
   });
 }
-export async function fight(a, d) {
+// a light over the head and the name of the art across the top: a spark (閃き)
+async function sparkFx(u, label, col) {
+  sfx('special'); B.flash = 0.35;
+  const P = tileTop(u.x, u.y); let t = 0;
+  const fx = { draw() {
+    t += clock.dt; if (t > 1.1) { fx.done = true; return; }
+    const y = P.y - 46 - Math.min(1, t * 4) * 8, a = Math.min(1, (1.1 - t) * 3);
+    ctx.globalAlpha = a; ctx.fillStyle = 'rgba(255,240,120,0.35)'; ctx.beginPath(); ctx.arc(P.x, y, 13 + Math.sin(t * 20) * 2, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff6a0'; ctx.beginPath(); ctx.arc(P.x, y, 7, 0, 7); ctx.fill(); ctx.fillStyle = '#c0a040'; ctx.fillRect(P.x - 3, y + 6, 6, 4);
+    ctx.strokeStyle = '#fff6a0'; ctx.lineWidth = 1.5; for (let i = 0; i < 8; i++) { const an = i * Math.PI / 4; ctx.beginPath(); ctx.moveTo(P.x + Math.cos(an) * 10, y + Math.sin(an) * 10); ctx.lineTo(P.x + Math.cos(an) * 15, y + Math.sin(an) * 15); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  } };
+  B.fx.push(fx);
+  const off = pushLayer(() => { windowBox(W / 2 - 90, 50, 180, 30); text('閃！　' + label, W / 2, 58, col, { align: 'center' }); });
+  await wait(0.9); off();
+}
+// art: the art the attacker chose (its WP is paid here)
+export async function fight(a, d, art = null) {
   B.busy = true;
-  const from = { x: a.x, y: a.y }, seq = resolve(a, d, B.map, from, B.units);
+  if (art) a.wp -= ARTS[art].wp;
+  const from = { x: a.x, y: a.y }, seq = resolve(a, d, B.map, from, B.units, art);
   face(a, d); face(d, a);
   a.hpShown = a.hp; d.hpShown = d.hp;
   const off = fightHud(a, d);
@@ -433,6 +451,9 @@ export async function fight(a, d) {
   const dealt = { a: false, d: false };
   for (const s of seq) {
     const att = s.who === 'a' ? a : d, def = s.who === 'a' ? d : a, w = weaponOf(att);
+    // a spark: a new art, learned on the spot; a chosen art: its name over the attacker
+    if (s.spark) { att.arts.push(s.spark); await sparkFx(att, ARTS[s.spark].name, '#ffe070'); }
+    else if (s.art) { const off2 = pushLayer(() => { windowBox(W / 2 - 70, 50, 140, 26); text(ARTS[s.art].name, W / 2, 56, '#ffd070', { align: 'center' }); }); sfx('special'); await wait(0.5); setTimeout(off2, 700); }
     if (s.crit) { B.flash = 0.6; sfx('special'); pop(att, '必殺！', '#ffd040', true); await wait(0.3); }
     // the swing; the blow lands on its middle frame (an arrow or a spell flies first)
     const anim = w.anim, n = FRAMES[anim], fps = anim === 'shoot' ? 22 : 14, hitAt = anim === 'shoot' ? 9 : Math.floor(n * 0.55);
@@ -448,6 +469,8 @@ export async function fight(a, d) {
         landed = true;
         if (anim === 'shoot') { sfx('slash'); await shot(att, def, w); }
         if (anim === 'spellcast') { sfx({ thunder: 'bolt', light: 'holy', dark: 'abyss', foxfire: 'ice', breath: 'fire' }[w.elem] || 'fire'); await shot(att, def, w); }
+        if (s.gSpark) { def.guards.push(s.gSpark); await sparkFx(def, GUARDS[s.gSpark].name, '#a0e0ff'); }
+        else if (s.guard) pop(def, GUARDS[s.guard].name, '#a0e0ff', true);
         if (s.hit) {
           def.hp = s.left; def.flash = 1; B.shake = s.crit ? 10 : 4; sfx(s.crit ? 'crit' : 'hit');
           burst(def, '#fff8d0', s.crit ? 18 : 10, anim === 'spellcast');
@@ -472,9 +495,16 @@ export async function fight(a, d) {
   }
   await wait(0.3);
   off();
-  // experience for whoever of the player's side took part and is still standing
+  // experience and weapon mastery for whoever of the player's side took part and is still standing
   for (const [u, o, w] of [[a, d, 'a'], [d, a, 'd']]) {
     if (u.dead || u.side !== 'player') continue;
+    const blows = seq.filter((s) => s.who === w);
+    if (blows.length) {
+      const t = blows[0].wt, before = rankOf(u, t);
+      u.wexp[t] = (u.wexp[t] || 0) + blows.reduce((n, s) => n + (s.hit ? 2 : 1), 0) + (o.dead || o.gone ? 3 : 0);
+      const after = rankOf(u, t);
+      if (after > before) { sfx('buff'); await notice([u.name + '　' + WTYPE_NAMES[t] + '的熟練度提升！', RANKS[before][0] + ' → ' + RANKS[after][0], '更強的絕招可能會閃現了。']); }
+    }
     await gainExp(u, expFor(u, o, dealt[w], o.dead || o.gone));
   }
   B.busy = false;
@@ -538,6 +568,7 @@ function clearMarks() { B.move = B.atk = B.mark = B.heal = B.path = null; B.sel 
 // at the start of a side's turn: the dragon's blood heals, and the stunned lose this turn
 async function startOfTurn(side) {
   for (const u of alive().filter((v) => v.side === side)) {
+    u.wp = Math.min(maxWp(u), (u.wp ?? maxWp(u)) + 2);
     const h = (has(u, 'regen') ? Math.max(1, Math.floor(maxHp(u) * 0.1)) : 0) + (trait(u, 'mend') ? 3 : 0);
     if (h && u.hp < maxHp(u)) { const g = Math.min(h, maxHp(u) - u.hp); u.hp += g; pop(u, '+' + g, '#80ff90'); }
     if (u.stun) { u.stunNow = true; u.stun = false; }
@@ -737,47 +768,59 @@ async function itemMenu(u) {
   }
 }
 
-// picking whom to strike, with the numbers of the exchange shown before it is sure
+// picking whom to strike, with the numbers of the exchange shown before it is sure; C picks an art (paid in WP)
+const artsFor = (u) => { const w = weaponOf(u); return w ? u.arts.filter((k) => ARTS[k].type === w.type) : []; };
 async function chooseTarget(u, foes) {
-  let k = 0;
+  let k = 0, ai = 0;
   B.mark = new Set(foes.map((f) => key(f.x, f.y)));
   let off = null;
-  const show = () => { if (off) off(); const d = foes[k]; B.cur.x = d.x; B.cur.y = d.y; follow(d.x, d.y); off = forecastWindow(u, d); };
+  const artNow = () => { const list = artsFor(u); return ai && list[ai - 1] && ARTS[list[ai - 1]].wp <= u.wp ? list[ai - 1] : null; };
+  const show = () => { if (off) off(); const d = foes[k]; B.cur.x = d.x; B.cur.y = d.y; follow(d.x, d.y); off = forecastWindow(u, d, artNow()); };
   // a weapon that reaches them goes in hand
-  const ensureWeapon = (d) => { if (!inRange(weaponOf(u), u, d)) { const i = u.items.findIndex((it) => canWield(u, it.id) && inRange(ITEMS[it.id], u, d)); if (i >= 0) equipWeapon(u, i); } };
+  const ensureWeapon = (d) => { if (!inRange(weaponOf(u), u, d)) { const i = u.items.findIndex((it) => canWield(u, it.id) && inRange(ITEMS[it.id], u, d)); if (i >= 0) equipWeapon(u, i); ai = 0; } };
   ensureWeapon(foes[0]); show();
   await frame();
   for (;;) {
     if (input.repeat('right') || input.repeat('down')) { k = (k + 1) % foes.length; ensureWeapon(foes[k]); sfx('cursor'); show(); }
     if (input.repeat('left') || input.repeat('up')) { k = (k + foes.length - 1) % foes.length; ensureWeapon(foes[k]); sfx('cursor'); show(); }
+    if (input.pressed('menu')) {
+      const list = artsFor(u);
+      if (!list.length) sfx('buzz');
+      else { do { ai = (ai + 1) % (list.length + 1); } while (ai && ARTS[list[ai - 1]].wp > u.wp); sfx('cursor'); show(); }
+    }
     if (input.pressed('b')) { sfx('cancel'); off(); B.mark = null; B.cur.x = u.x; B.cur.y = u.y; return false; }
     if (input.pressed('a')) {
       sfx('ok'); off(); B.mark = null; B.showCur = false;
-      const d = foes[k];
+      const d = foes[k], art = artNow();
       const bt = d.boss && B.ch.bossTalk && B.ch.bossTalk[d.id || 'boss'];
       if (bt && !d.spoke) { d.spoke = true; await talk(bt, B.units); }
-      await fight(u, d);
+      await fight(u, d, art);
       B.showCur = true;
       return true;
     }
     await frame();
   }
 }
-function forecastWindow(a, d) {
+function forecastWindow(a, d, art = null) {
   const { A, D } = forecast(a, d, B.map, a, B.units);
+  const Ar = art && ARTS[art];
   return pushLayer(() => {
-    const x = (V(a.px, a.py)[0] * T - B.cam.x + margin()[0]) < W / 2 ? W - 172 : 8, y = 40, w = 164;
-    windowBox(x, y, w, 146);
+    const x = (V(a.px, a.py)[0] * T - B.cam.x + margin()[0]) < W / 2 ? W - 172 : 8, y = 36, w = 164;
+    windowBox(x, y, w, 168);
     text(a.name, x + 40, y + 8, '#c8dcff', { align: 'center' }); text(d.name, x + w - 40, y + 8, '#ffa0a0', { align: 'center' });
     const wa = weaponOf(a), wd = weaponOf(d);
     text(wa ? wa.name : '-', x + 40, y + 24, '#e0e0c0', { align: 'center' }); text(wd ? wd.name : '-', x + w - 40, y + 24, '#e0e0c0', { align: 'center' });
-    const rows = [['HP', a.hp, d.hp], ['威力', A ? A.dmg + (A.twice ? ' ×2' : '') : '-', D ? D.dmg + (D.twice ? ' ×2' : '') : '-'], ['命中', A ? A.hit : '-', D ? D.hit : '-'], ['必殺', A ? A.crit : '-', D ? D.crit : '-']];
+    const myDmg = A ? (Ar ? artDamage(A, Ar) : A.dmg) + (A.twice ? ' ×2' : '') : '-', myHit = A ? Math.max(0, Math.min(100, Ar ? A.hitRaw + (Ar.hit || 0) : A.hit)) : '-';
+    const rows = [['HP', a.hp, d.hp], ['威力', myDmg, D ? D.dmg + (D.twice ? ' ×2' : '') : '-'], ['命中', myHit, D ? D.hit : '-'], ['必殺', A ? Math.min(100, A.crit + (Ar && Ar.crit || 0)) : '-', D ? D.crit : '-']];
     rows.forEach(([n, l, r], i) => { const yy = y + 46 + i * 18; text(String(l), x + 40, yy, '#fff', { align: 'center' }); text(n, x + w / 2, yy, '#ffe8a8', { align: 'center' }); text(String(r), x + w - 40, yy, '#fff', { align: 'center' }); });
+    // the art chosen and the WP it costs; C to change
+    text(Ar ? '絕招：' + Ar.name + '（WP ' + Ar.wp + '）' : '普通攻擊', x + w / 2, y + 120, Ar ? '#ffd070' : '#c0c8e0', { align: 'center' });
+    text('WP ' + a.wp + '/' + maxWp(a) + (artsFor(a).length ? '　C：切換絕招' : ''), x + w / 2, y + 134, '#8090b0', { align: 'center' });
     const notes = [];
     if (A && A.tri) notes.push([A.tri > 0 ? '▲武器相剋有利' : '▼武器相剋不利', A.tri > 0 ? '#80ff90' : '#ff9080']);
     if (A && A.up) notes.push([A.up > 0 ? '▲高地優勢' : '▼位處低地', A.up > 0 ? '#80e0ff' : '#ff9080']);
     if (A && A.eff) notes.push(['★特效', '#ffd040']);
-    notes.slice(0, 2).forEach(([s, c], i) => text(s, x + w / 2, y + 116 + i * 14, c, { align: 'center' }));
+    if (notes.length) text(notes.slice(0, 2).map((n) => n[0]).join(' '), x + w / 2, y + 150, notes[0][1], { align: 'center' });
   });
 }
 
@@ -825,7 +868,9 @@ async function enemyAct(e) {
     B.cur = { x: e.x, y: e.y }; follow(e.x, e.y); await wait(0.25);
     if (best.n.x !== e.x || best.n.y !== e.y) await walk(e, pathTo(R, best.n.x, best.n.y));
     await wait(0.15);
-    await fight(e, best.p);
+    // a foe who knows arts uses its strongest it can pay for, now and then
+    const arts = e.arts.filter((k2) => ARTS[k2].type === weaponOf(e).type && ARTS[k2].wp <= e.wp);
+    await fight(e, best.p, arts.length && Math.random() < 0.45 ? arts[arts.length - 1] : null);
     return;
   }
   if (e.ai === 'stay') return;

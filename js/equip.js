@@ -4,9 +4,9 @@ import { ctx, W, H, text, textW, windowBox, bar, HAND } from './gfx.js';
 import { input } from './input.js';
 import { frame, clock, pushLayer } from './core.js';
 import { sfx } from './audio.js';
-import { ITEMS, CLASSES, STAT_NAMES, RACES, SKILLS, TRAITS } from './data.js';
+import { ITEMS, CLASSES, STAT_NAMES, RACES, SKILLS, TRAITS, ARTS, GUARDS, RANKS, WTYPE_NAMES } from './data.js';
 import { makeDoll, drawDoll, DIRS, FRAMES, portrait } from './doll.js';
-import { lookOf, refreshLook, weaponOf, canWield, stat, maxHp, equipWeapon, skillsOf, mov } from './rules.js';
+import { lookOf, refreshLook, weaponOf, canWield, stat, maxHp, equipWeapon, skillsOf, mov, rankOf, maxWp } from './rules.js';
 import { wrap } from './ui.js';
 
 const SLOTS = [['weapon', '武器'], ['armor', '防具'], ['helm', '頭部'], ['acc', '飾品']];
@@ -162,9 +162,12 @@ export async function equipScreen(units, B, start = 0) {
 }
 
 // ---------- the status page ----------
+// two pages: the stats, and the skill with weapons (mastery, arts, guards); left and right turn the page
 export async function statusScreen(u) {
+  let page = 0;
   const off = pushLayer(() => {
     ctx.fillStyle = 'rgba(4,6,14,0.9)'; ctx.fillRect(0, 0, W, H);
+    if (page === 1) { artsPage(u); return; }
     windowBox(8, 8, 150, 210); drawPreview(u.doll, 14, 14, 138, 170, null);
     const R = RACES[u.race] || RACES.human;
     text(u.name, 83, 186, u.side === 'enemy' ? '#ffa0a0' : '#c8dcff', { align: 'center' });
@@ -194,6 +197,27 @@ export async function statusScreen(u) {
 
   });
   await frame();
-  while (!input.pressed('a') && !input.pressed('b') && !input.pressed('menu')) await frame();
+  while (!input.pressed('a') && !input.pressed('b') && !input.pressed('menu')) { if (input.pressed('left') || input.pressed('right')) { page = 1 - page; sfx('cursor'); } await frame(); }
   sfx('cancel'); off();
+}
+function artsPage(u) {
+  windowBox(8, 8, W - 16, H - 16);
+  text(u.name + '　技藝', 22, 16, '#ffd070'); text('WP ' + (u.wp ?? maxWp(u)) + ' / ' + maxWp(u), 200, 16, '#a0c8ff'); text('←→ 切換頁面', W - 22, 16, '#808898', { align: 'right' });
+  // mastery of each weapon this class can use
+  text('武器熟練度', 22, 38, '#ffe8a8');
+  const types = CLASSES[u.cls].weapons.filter((t) => t !== 'staff');
+  types.forEach((t, i) => {
+    const r = rankOf(u, t), x = (u.wexp && u.wexp[t]) || 0, next = RANKS[r + 1];
+    text(WTYPE_NAMES[t], 30 + i * 110, 56, '#c0c8e0'); text(RANKS[r][0], 70 + i * 110, 56, '#ffffff');
+    bar(30 + i * 110, 72, 90, next ? x - RANKS[r][1] : 1, next ? next[1] - RANKS[r][1] : 1, '#ffd040');
+  });
+  text('絕招（戰鬥中隨機閃現；攻擊時按 C 選擇）', 22, 88, '#ffe8a8');
+  const arts = u.arts || [];
+  if (!arts.length) text('還沒有閃出任何絕招。熟練度越高、對手越強，越容易閃現。', 30, 106, '#808898');
+  arts.forEach((k, i) => { const A = ARTS[k]; text(WTYPE_NAMES[A.type] + '・' + A.name, 30 + (i % 2) * 220, 106 + Math.floor(i / 2) * 16, '#ffffff'); text('WP ' + A.wp + '　×' + A.mult + (A.pierce ? '　貫通' : ''), 160 + (i % 2) * 220, 106 + Math.floor(i / 2) * 16, '#a0a8c0'); });
+  const gy = 120 + Math.ceil(Math.max(1, arts.length) / 2) * 16;
+  text('抵擋（被攻擊時隨機閃現，之後會自動發動）', 22, gy, '#ffe8a8');
+  const gs = u.guards || [];
+  if (!gs.length) text('還沒有閃出任何抵擋技。', 30, gy + 18, '#808898');
+  gs.forEach((g, i) => { const G = GUARDS[g]; text(G.name, 30, gy + 18 + i * 16, '#a0e0ff'); text(G.desc + '（' + Math.round(G.chance * 100) + '%）', 80, gy + 18 + i * 16, '#c0c8e0'); });
 }

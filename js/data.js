@@ -312,3 +312,51 @@ const TRAITS_OF = {
   mord: ['wall', 'riposte'], leijun: ['sharp', 'rally'], matisse: ['wisdom', 'siphon'], victor: ['resolve', 'pierce'],
 };
 for (const [id, t] of Object.entries(TRAITS_OF)) PEOPLE[id].traits = t;
+
+// ---------- weapon mastery, sparks and guards (as in Romancing SaGa) ----------
+// mastery of each kind of weapon grows with every blow struck with it: E D C B A S (each rank +3 hit, every two +1 might)
+export const RANKS = [['E', 0], ['D', 15], ['C', 40], ['B', 80], ['A', 140], ['S', 220]];
+export const WTYPE_NAMES = { sword: '劍', lance: '槍', axe: '斧', bow: '弓', magic: '魔法', breath: '龍息' };
+// the arts of each weapon: learned by a spark in the middle of a fight (a light goes on over the head), once the
+// mastery reaches their rank; then used by choice for their WP. mult: times the might; pierce: through all defence
+export const ARTS = {
+  slash2: { name: '二段斬', type: 'sword', rank: 0, wp: 2, mult: 1.4, hit: 0 },
+  swallow: { name: '燕返', type: 'sword', rank: 1, wp: 4, mult: 1.7, hit: 15 },
+  galeBlade: { name: '疾風劍', type: 'sword', rank: 2, wp: 4, mult: 1.6, crit: 20 },
+  falconCut: { name: '隼斬', type: 'sword', rank: 3, wp: 6, mult: 2.0, hit: 5 },
+  mumyo: { name: '無明劍', type: 'sword', rank: 4, wp: 8, mult: 2.2, pierce: true },
+  banner: { name: '隼旗一閃', type: 'sword', rank: 5, wp: 12, mult: 3.0, hit: 30 },
+  thrust: { name: '強突', type: 'lance', rank: 0, wp: 2, mult: 1.4, hit: 5 },
+  thrust2: { name: '二段突', type: 'lance', rank: 1, wp: 4, mult: 1.7 },
+  spiral: { name: '螺旋槍', type: 'lance', rank: 2, wp: 5, mult: 1.5, pierce: true },
+  fang: { name: '龍牙突', type: 'lance', rank: 3, wp: 6, mult: 2.1 },
+  meteor: { name: '流星槍', type: 'lance', rank: 4, wp: 9, mult: 2.6, hit: 10 },
+  riftSpear: { name: '天裂槍', type: 'lance', rank: 5, wp: 12, mult: 3.0, crit: 10 },
+  bigSwing: { name: '大振', type: 'axe', rank: 0, wp: 2, mult: 1.5, hit: -5 },
+  whirl: { name: '旋風斧', type: 'axe', rank: 1, wp: 4, mult: 1.8 },
+  helmSplit: { name: '兜割', type: 'axe', rank: 2, wp: 5, mult: 1.6, pierce: true },
+  quake: { name: '地裂斬', type: 'axe', rank: 3, wp: 7, mult: 2.2 },
+  berserk: { name: '狂戰斧', type: 'axe', rank: 4, wp: 9, mult: 2.8, hit: -10 },
+  skyfall: { name: '天崩', type: 'axe', rank: 5, wp: 12, mult: 3.2 },
+  aimed: { name: '瞄準射', type: 'bow', rank: 0, wp: 2, mult: 1.2, hit: 30 },
+  double: { name: '連射', type: 'bow', rank: 1, wp: 4, mult: 1.7 },
+  piercer: { name: '穿甲箭', type: 'bow', rank: 2, wp: 5, mult: 1.5, pierce: true },
+  shadowPin: { name: '影縫', type: 'bow', rank: 3, wp: 5, mult: 1.6, crit: 25 },
+  starRain: { name: '流星雨', type: 'bow', rank: 4, wp: 8, mult: 2.4 },
+  heavenBow: { name: '天弓', type: 'bow', rank: 5, wp: 12, mult: 3.0, hit: 20 },
+  focusCast: { name: '強化詠唱', type: 'magic', rank: 0, wp: 2, mult: 1.4 },
+  dualCast: { name: '雙重詠唱', type: 'magic', rank: 1, wp: 5, mult: 1.8 },
+  pierceSpell: { name: '貫通術', type: 'magic', rank: 2, wp: 5, mult: 1.5, pierce: true },
+  greatSpell: { name: '大魔法', type: 'magic', rank: 3, wp: 8, mult: 2.3 },
+  ultima: { name: '極大魔法', type: 'magic', rank: 5, wp: 12, mult: 3.0, hit: 10 },
+  scorch: { name: '灼熱', type: 'breath', rank: 0, wp: 3, mult: 1.5 },
+  blaze: { name: '爆炎', type: 'breath', rank: 2, wp: 6, mult: 2.0 },
+  godBreath: { name: '龍神吐息', type: 'breath', rank: 4, wp: 10, mult: 2.8 },
+};
+// guards: sparked when struck, then each may take effect by itself whenever a blow lands
+export const GUARDS = {
+  parry: { name: '格擋', chance: 0.3, desc: '擋下物理攻擊，傷害減半。', physical: true, mult: 0.5 },
+  miki: { name: '見切', chance: 0.15, desc: '看穿攻擊，完全閃開。', dodge: true },
+  ironBody: { name: '堅身', chance: 0.35, desc: '繃緊身體，傷害 -5。', minus: 5 },
+  barrier: { name: '魔障', chance: 0.3, desc: '張開魔力障壁，魔法傷害減半。', magical: true, mult: 0.5 },
+};

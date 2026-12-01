@@ -1,5 +1,5 @@
 // The rules of a fight: what a soldier can do with what they carry, where they can go, and how blows land.
-import { CLASSES, ITEMS, BEATS, TERRAIN, PEOPLE, GENERICS, GENERIC_TRAITS } from './data.js';
+import { CLASSES, ITEMS, BEATS, TERRAIN, PEOPLE, GENERICS, GENERIC_TRAITS, RANKS, ARTS, GUARDS } from './data.js';
 import { makeDoll } from './doll.js';
 
 let uid = 0;
@@ -18,20 +18,34 @@ export function makeUnit(who, side, x, y, lv, ai, saved = null, extra = null) {
     uid: ++uid, id: PEOPLE[who] ? who : null, name: P.name, race: P.race, cls: P.cls, lv: P.lv || lv, exp: 0, body: P.body, side, x, y, ai: ai || null,
     stats: P.stats.slice(), base: P.base, items: P.items.map((id) => ({ id, uses: ITEMS[id].uses })), gear: { ...P.gear }, boss: !!P.boss && side === 'enemy',
     skills: (P.skills || []).slice(), ghost: !!P.ghost, dir: side === 'player' ? 3 : 1, acted: false,
-    traits: (P.traits || randomTraits(uid)).slice(),
+    traits: (P.traits || randomTraits(uid)).slice(), wexp: {}, arts: [], guards: [],
   };
   // a named foe met later stronger than their sheet: grown to the chapter's level
   if (PEOPLE[who] && side === 'enemy' && lv && lv > P.lv) growTo(u, lv);
   if (extra && extra.items) u.items = extra.items.map((id) => ({ id, uses: ITEMS[id].uses }));
   if (saved) Object.assign(u, { lv: saved.lv, exp: saved.exp, stats: saved.stats.slice(), items: saved.items.map((i) => ({ ...i })), gear: { ...saved.gear }, skills: saved.skills.slice() });
   if (saved && saved.traits) u.traits = saved.traits.slice();
+  if (saved && saved.wexp) Object.assign(u, { wexp: { ...saved.wexp }, arts: saved.arts.slice(), guards: saved.guards.slice() });
+  // a first meeting: mastery from their level in each weapon they can use (named foes also know arts and guards)
+  else if (!saved) {
+    for (const t of CLASSES[u.cls].weapons) if (t !== 'staff') u.wexp[t] = Math.min(240, (u.lv - 1) * (u.id ? 7 : 4) + (u.id ? 10 : 0));
+    if (side === 'enemy' && (P.boss || (extra && extra.boss))) {
+      const w = (P.items || []).map((i) => ITEMS[i]).find((it) => it.kind === 'weapon');
+      if (w) u.arts = Object.keys(ARTS).filter((k) => ARTS[k].type === w.type && ARTS[k].rank <= rankOf(u, w.type)).slice(-2);
+      u.guards = Object.keys(GUARDS).filter((_, i) => (u.uid + i) % 3 === 0).slice(0, 2);
+    }
+  }
+  u.wp = maxWp(u);
   if (extra && extra.hp) u.stats[0] += extra.hp;
   u.yields = !!P.yields;
   u.hp = maxHp(u);
   return u;
 }
 // what is kept of a soldier between chapters
-export const saveUnit = (u) => ({ id: u.id, lv: u.lv, exp: u.exp, stats: u.stats.slice(), items: u.items.map((i) => ({ ...i })), gear: { ...u.gear }, skills: u.skills.slice(), traits: u.traits.slice() });
+export const saveUnit = (u) => ({ id: u.id, lv: u.lv, exp: u.exp, stats: u.stats.slice(), items: u.items.map((i) => ({ ...i })), gear: { ...u.gear }, skills: u.skills.slice(), traits: u.traits.slice(), wexp: { ...u.wexp }, arts: u.arts.slice(), guards: u.guards.slice() });
+// the rank of a soldier's mastery of a kind of weapon (0 E ... 5 S), and their WP for arts
+export const rankOf = (u, t) => { const x = (u.wexp && u.wexp[t]) || 0; let r = 0; RANKS.forEach(([, need], i) => { if (x >= need) r = i; }); return r; };
+export const maxWp = (u) => 8 + Math.floor(u.lv / 3);
 // two traits for a plain soldier, the same ones every time for the same number
 function randomTraits(n) { const a = GENERIC_TRAITS[(n * 7) % GENERIC_TRAITS.length]; let b = GENERIC_TRAITS[(n * 13 + 5) % GENERIC_TRAITS.length]; if (b === a) b = GENERIC_TRAITS[(n * 13 + 6) % GENERIC_TRAITS.length]; return [a, b]; }
 export const trait = (u, t) => !!u.traits && u.traits.includes(t);
@@ -170,14 +184,15 @@ export function sideOf(a, d, map, wa = weaponOf(a), wd = weaponOf(d), from = a, 
   const full = (u) => u.hp >= maxHp(u), hurt = (u) => u.hp * 2 <= maxHp(u);
   const bonus = (trait(a, 'desperate') && hurt(a) ? 3 : 0) + (trait(a, 'bold') && init ? 2 : 0) + (trait(a, 'riposte') && !init ? 2 : 0)
     + (trait(a, 'slayer') && (d.race === 'demon' || d.race === 'ghost') ? 4 : 0) + (trait(a, 'wyrmbane') && d.race === 'dragon' ? 4 : 0);
-  const power = (wa.type === 'magic' ? stat(a, 2) : stat(a, 1)) + wa.mt * (eff ? 2 : 1) + tri + up + bonus;
+  const rk = rankOf(a, wa.type);
+  const power = (wa.type === 'magic' ? stat(a, 2) : stat(a, 1)) + wa.mt * (eff ? 2 : 1) + tri + up + bonus + Math.floor(rk / 2);
   const guard = Math.max(0, (magic ? stat(d, 7) : stat(d, 6)) + (has(d, 'fly') ? 0 : T.def) + (around(d, units, 'guardian', true, true) ? 2 : 0) - (trait(a, 'pierce') ? 2 : 0));
   const hit = wa.hit + stat(a, 3) * 2 + Math.floor(stat(a, 5) / 2) + tri * 15 + up * 10 - (around(a, units, 'terror', false) ? 15 : 0)
-    + (trait(a, 'sharp') ? 15 : 0) + (trait(a, 'focus') && full(a) ? 10 : 0) + (trait(a, 'heights') && up > 0 ? 10 : 0) + (around(a, units, 'rally', true, true) ? 10 : 0);
+    + rk * 3 + (trait(a, 'sharp') ? 15 : 0) + (trait(a, 'focus') && full(a) ? 10 : 0) + (trait(a, 'heights') && up > 0 ? 10 : 0) + (around(a, units, 'rally', true, true) ? 10 : 0);
   const avo = attackSpeed(d, wd) * 2 + stat(d, 5) + (has(d, 'fly') ? 0 : T.avo) + gearAvo(d) + (around(d, units, 'aura', true) ? 15 : 0)
     + (trait(d, 'evasive') ? 15 : 0) + (trait(d, 'focus') && full(d) ? 10 : 0) + (trait(d, 'forester') && tileAt(map, at.x, at.y) === 'f' ? 10 : 0) - (around(d, units, 'menace', false, true) ? 10 : 0);
   return {
-    dmg: Math.max(0, power - guard), hit: Math.max(0, Math.min(100, hit - avo)),
+    dmg: Math.max(0, power - guard), pow: power, grd: guard, hitRaw: hit - avo, magic, hit: Math.max(0, Math.min(100, hit - avo)),
     crit: Math.max(0, Math.min(100, (wa.crit || 0) + Math.floor(stat(a, 3) / 2) - stat(d, 5) + (trait(a, 'keen') ? 15 : 0))),
     twice: attackSpeed(a, wa) >= attackSpeed(d, wd) + (trait(a, 'quick') ? 3 : 4), tri, eff, up,
   };
@@ -189,16 +204,44 @@ export function forecast(a, d, map, from, units = null) {
 }
 // the whole exchange, decided now: [{ who: 'a'|'d', hit, crit, dmg, left, heal, stun }] until someone falls
 // (the hit roll is the average of two, as in the classic games: good odds land more than they say, poor ones less)
-export function resolve(a, d, map, from, units = null, rnd = Math.random) {
+// art: the art the attacker uses on its first blow (paid for by the caller). A soldier of the player's side may
+// spark an art they do not know yet (then and there, for free) or a guard when struck.
+export const artDamage = (s, art) => Math.max(0, Math.round(s.pow * art.mult) - (art.pierce ? 0 : s.grd));
+export function sparkChance(u, foe) { return Math.max(0.03, Math.min(0.22, 0.07 + (foe.lv - u.lv) * 0.012 + (foe.boss ? 0.06 : 0))); }
+export function resolve(a, d, map, from, units = null, art = null, rnd = Math.random) {
   const { A, D } = forecast(a, d, map, from, units), seq = [], hp = { a: a.hp, d: d.hp };
+  // (what is sparked in this exchange counts as known for its later blows)
+  let first = true;
+  const knew = { a: new Set(a.arts.concat(a.guards)), d: new Set(d.arts.concat(d.guards)) };
   const max = { a: maxHp(a), d: maxHp(d) }, who = { a, d };
   const order = [['a', A], ['d', D]];
   if (A && A.twice) order.push(['a', A]);
   if (D && D.twice) order.push(['d', D]);
   for (const [w, s] of order) {
     if (!s || hp.a <= 0 || hp.d <= 0) continue;
-    const hit = (rnd() * 100 + rnd() * 100) / 2 < s.hit, crit = hit && rnd() * 100 < s.crit, dmg = hit ? Math.min(hp[w === 'a' ? 'd' : 'a'], s.dmg * (crit ? 3 : 1)) : 0;
-    const tgt = w === 'a' ? 'd' : 'a';
+    const tgt = w === 'a' ? 'd' : 'a', me = who[w], foe = who[tgt], wt = weaponOf(me).type;
+    // the art of this blow: the one chosen (the attacker's first blow), or a spark
+    let use = w === 'a' && first ? art : null, spark = null;
+    if (!use && me.side === 'player') {
+      const can = Object.keys(ARTS).filter((k) => ARTS[k].type === wt && ARTS[k].rank <= rankOf(me, wt) && !knew[w].has(k));
+      if (can.length && rnd() < sparkChance(me, foe)) { spark = can[0]; use = spark; knew[w].add(spark); }
+    }
+    if (w === 'a') first = false;
+    const A2 = use && ARTS[use], hitP = A2 ? Math.max(0, Math.min(100, s.hitRaw + (A2.hit || 0))) : s.hit, critP = A2 ? Math.min(100, s.crit + (A2.crit || 0)) : s.crit;
+    // (a spark always lands: the light goes on as the blow strikes)
+    const hit = spark ? true : (rnd() * 100 + rnd() * 100) / 2 < hitP, crit = hit && rnd() * 100 < critP;
+    let dmg = hit ? (A2 ? artDamage(s, A2) : s.dmg) * (crit ? 3 : 1) : 0;
+    // guards: one known may take effect, or one may be sparked (the player's side only)
+    let guard = null, gSpark = null;
+    if (hit && dmg) {
+      for (const g of foe.guards) { const G = GUARDS[g]; if ((G.physical && s.magic) || (G.magical && !s.magic)) continue; if (rnd() < G.chance) { guard = g; break; } }
+      if (!guard && foe.side === 'player') {
+        const can = Object.keys(GUARDS).filter((g) => !knew[tgt].has(g) && !(GUARDS[g].physical && s.magic) && !(GUARDS[g].magical && !s.magic));
+        if (can.length && rnd() < sparkChance(foe, me)) { gSpark = can[Math.floor(rnd() * can.length)]; guard = gSpark; knew[tgt].add(gSpark); }
+      }
+      if (guard) { const G = GUARDS[guard]; dmg = G.dodge ? 0 : G.mult ? Math.floor(dmg * G.mult) : Math.max(0, dmg - G.minus); }
+    }
+    dmg = Math.min(hp[tgt], dmg);
     hp[tgt] = Math.max(0, hp[tgt] - dmg);
     // 不屈: a deadly blow may leave them standing on 1 HP (once a fight)
     let held = false;
@@ -207,7 +250,7 @@ export function resolve(a, d, map, from, units = null, rnd = Math.random) {
     const heal = dmg ? Math.min(max[w] - hp[w], (has(who[w], 'drain') ? Math.ceil(dmg / 2) : 0) + (trait(who[w], 'siphon') ? 3 : 0)) : 0;
     hp[w] += heal;
     const stun = hit && hp[tgt] > 0 && has(who[w], 'charm') && rnd() < 0.3;
-    seq.push({ who: w, hit, crit, dmg: held ? dmg - 1 : dmg, left: hp[tgt], heal, self: hp[w], stun, held });
+    seq.push({ who: w, hit, crit, dmg: held ? dmg - 1 : dmg, left: hp[tgt], heal, self: hp[w], stun, held, art: use, spark, guard, gSpark, wt });
   }
   return seq;
 }
